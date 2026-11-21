@@ -57,7 +57,7 @@ The preset mounts a subagent tool named `ce_reviewer` and `list_subagent_models`
 
 ## Provenance and sync
 
-- Upstream: `EveryInc/compound-engineering-plugin` at `ee46dde7` (2026-11-13), 38 skills.
+- Upstream: `EveryInc/compound-engineering-plugin` at `8f7614` (CE v3.38.2), 38 skills.
 - `skills/` is unmodified; `skills/ce-dsh-host` is ours. `upstream.sha256` pins every vendored file, and a test fails when one byte drifts.
 - Re-sync against a CE checkout at the target tag:
 
@@ -67,7 +67,19 @@ node scripts/sync-upstream.mjs --from /path/to/compound-engineering --commit <sh
 node --test test/*.test.mjs
 ```
 
-The script preserves `skills/ce-dsh-host`, removes skills upstream deleted, regenerates `upstream.sha256`, and updates `upstream.json`. The `sync-upstream` workflow does the same every six hours against the latest CE release tag and updates one rolling PR when the commit differs, so vendoring is not manual-only.
+The script preserves `skills/ce-dsh-host`, removes skills upstream deleted, regenerates `upstream.sha256`, and updates `upstream.json`. The `sync-upstream` workflow runs every six hours against the latest CE release tag, validates, and updates one rolling PR.
+
+## Automation
+
+The pipeline is hands-off except for npm's 2FA approval:
+
+1. **Sync** — every six hours (and on dispatch): read the latest CE release tag, sync, run `npm test` + `npm pack --dry-run`, push `sync/ce-latest`, open or update one PR, wait for the PR's checks, then merge.
+2. **Release on merge** — when a merge changes `upstream.json`, bump the patch version, commit `release: X.Y.Z`, and tag `vX.Y.Z`; the tag workflow stages the npm publish with provenance.
+3. **Index latest** — every 30 minutes: once npm's `latest` matches the package version, rebuild `index.json` and commit it.
+4. **npm approval** — still manual: a maintainer approves the staged version with 2FA in **Settings → Staged Packages**.
+5. **App update** — still manual: Plugins shows Update available.
+
+Steps 1–3 need a fine-grained PAT stored as `SYNC_TOKEN` with Contents read/write, Pull requests read/write, and Checks read. Without it, read-only runs stay green but any run that must push, tag, or merge fails with a message naming the missing secret.
 
 ## Tests
 
@@ -75,7 +87,7 @@ The script preserves `skills/ce-dsh-host`, removes skills upstream deleted, rege
 node --test test/*.test.mjs
 ```
 
-8 tests: 39 skills served (38 CE + adapter), 9 manual-only honoured, bodies load, preset wiring asserted, and every vendored CE file matches `upstream.sha256`.
+9 tests: 39 skills served (38 CE + adapter), 9 manual-only honoured, bodies load, preset wiring asserted, and every vendored CE file matches `upstream.sha256`.
 
 ## Publishing
 

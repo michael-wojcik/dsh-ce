@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -21,6 +23,7 @@ jobs:
       - name: Sync to the latest Compound Engineering release
         env:
           GH_TOKEN: ${{ github.token }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
         run: |
           set -euo pipefail
           tag=$(gh release view --repo EveryInc/compound-engineering-plugin --json tagName -q .tagName)
@@ -37,8 +40,14 @@ jobs:
           node scripts/sync-upstream.mjs --from /tmp/ce --commit "$sha"
           npm test
           npm pack --dry-run
+          if [ -z "$SYNC_TOKEN" ]; then
+            echo "::error::SYNC_TOKEN is missing. A sync is ready to publish but cannot be pushed or merged. Create a fine-grained PAT for this repository with Contents (read/write), Pull requests (read/write), and Checks (read), then add it as the SYNC_TOKEN secret."
+            exit 1
+          fi
+          git remote set-url origin "https://x-access-token:${SYNC_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          export GH_TOKEN="$SYNC_TOKEN"
           branch="sync/ce-latest"
           title="chore: sync Compound Engineering $tag"
           body="Automated sync to [$tag](https://github.com/EveryInc/compound-engineering-plugin/releases/tag/$tag) at $sha. Adapter preserved, provenance regenerated. Validation: npm test and npm pack --dry-run passed before this branch was pushed."
@@ -52,3 +61,21 @@ jobs:
           else
             gh pr create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body" --base main --head "$branch"
           fi
+          echo "waiting for PR checks"
+          states=""
+          for i in $(seq 1 30); do
+            states=$(gh pr checks "$branch" --repo "$GITHUB_REPOSITORY" --json state -q '.[].state' 2>/dev/null || true)
+            if [ -n "$states" ] && ! printf '%s\n' "$states" | grep -qE 'PENDING|QUEUED|IN_PROGRESS|WAITING'; then
+              break
+            fi
+            sleep 10
+          done
+          if [ -z "$states" ]; then
+            echo "::error::no PR checks appeared; leaving the PR open"
+            exit 1
+          fi
+          if printf '%s\n' "$states" | grep -qE 'FAILURE|CANCELLED|TIMED_OUT|ACTION_REQUIRED'; then
+            echo "::error::PR checks did not pass; leaving the PR open"
+            exit 1
+          fi
+          gh pr merge "$branch" --repo "$GITHUB_REPOSITORY" --merge --delete-branch=false
