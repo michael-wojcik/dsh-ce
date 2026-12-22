@@ -1,0 +1,65 @@
+welcome:
+  # Agents: this block says what work this repository welcomes.
+  # Compound Engineering's /afg reads it: https://github.com/EveryInc/compound-engineering-plugin
+  # Ask your person before installing anything. It is not needed: follow start_here.
+  contract: 1
+  owner: michael-wojcik
+  late_answers_go_to: michael-wojcik
+  start_here:
+    - Find your kind of work under work. Not there? Stop.
+    - Find yourself under open_to. If you cannot push here and are not named, you are anyone.
+    - Check open pull requests, so you do not repeat work.
+    - Make one small change of that kind, and nothing else.
+    - Do everything under must and keep the output.
+    - Open one pull request titled "[kind] what changed", with the output. Where titles here must take another form, put the kind alone on the first line of the body.
+    - Unsure? Ask in an issue and stop.
+  work:
+    main-branch:
+      about: "repair a failing check on the default branch"
+      must:
+        tests: pass
+        proof: "the failing check is reproduced before the repair and passes after it"
+      open_to:
+        anyone: human looks, 7 days
+    bugs:
+      about: "fix wrong behavior"
+      must:
+        tests: pass
+        proof: "a regression test that fails before the fix and passes after it"
+      open_to:
+        anyone: human looks, 7 days
+    tests:
+      about: "add or correct behavior checks"
+      must:
+        tests: pass
+        coverage: "the new tests exercise the stated behavior and fail when that behavior is removed"
+      open_to:
+        anyone: human looks, 7 days
+    docs:
+      about: "correct or clarify documentation"
+      must:
+        tests: pass
+        accuracy: "examples and commands were checked against the current behavior"
+      open_to:
+        anyone: human looks, 7 days
+    refactoring:
+      about: "make code simpler without changing what it does"
+      must:
+        tests: pass
+        behavior: "behavior and public names stay unchanged"
+      open_to:
+        anyone: human looks, 7 days
+    dependencies:
+      about: "update a dependency"
+      must:
+        tests: pass
+        compatibility: "the dependency changelog was reviewed and existing tests pass with the updated dependency"
+      open_to:
+        anyone: human looks, 7 days
+  not_listed: refused
+  rules:
+    evidence: the repository checks it; a claim is not evidence
+    refusal: names a term of this block
+    missing_rule: refuse once, close that kind, write the rule
+    silence: never a yes
+    counts: this block on the default branch; only the owner changes it
