@@ -32,24 +32,37 @@ async function boot(plugin) {
   return { app, mounted }
 }
 
-test('serves 39 skills (38 upstream + adapter)', { skip }, async () => {
+test('serves 40 skills (39 upstream + adapter)', { skip }, async () => {
   const plugin = await import(pathToFileURL(join(root, 'lib', 'index.js')).href)
   const { app } = await boot(plugin)
   const names = (await app.skills.list()).map((s) => s.name)
-  assert.equal(names.length, 39, 'expected 39, got ' + names.length)
+  assert.equal(names.length, 40, 'expected 40, got ' + names.length)
   assert.ok(names.includes('ce-dsh-host'), 'adapter missing')
   assert.ok(names.includes('ce-plan'), 'ce-plan missing')
+  assert.ok(names.includes('afg'), 'afg missing')
 })
 
 test('honours CE manual-only flags', { skip }, async () => {
   const plugin = await import(pathToFileURL(join(root, 'lib', 'index.js')).href)
   const { app } = await boot(plugin)
   const all = await app.skills.list()
+  const byName = Object.fromEntries(all.map((s) => [s.name, s]))
   const manual = all.filter((s) => s.invocation.modelInvocable === false)
-  assert.equal(manual.length, 9, 'expected 9 manual-only, got ' + manual.length)
-  const polish = all.find((s) => s.name === 'ce-polish')
+  assert.equal(manual.length, 8, 'expected 8 manual-only, got ' + manual.length)
+  assert.deepEqual(
+    manual.map((s) => s.name).sort(),
+    ['ce-dogfood', 'ce-help', 'ce-polish', 'ce-product-pulse', 'ce-promote', 'ce-retune', 'ce-test-xcode', 'wtf'],
+    'manual-only set changed',
+  )
+  // Upstream v3.41.0 dropped disable-model-invocation from ce-sweep; afg ships with no disable flag.
+  assert.equal(byName['ce-sweep'].invocation.modelInvocable, true, 'ce-sweep should be model-invocable')
+  assert.equal(byName['ce-sweep'].invocation.userInvocable, true, 'ce-sweep should stay user-invocable')
+  assert.equal(byName['afg'].invocation.modelInvocable, true, 'afg is shipped model-invocable by upstream')
+  assert.equal(byName['afg'].invocation.userInvocable, true, 'afg should be user-invocable')
+  assert.equal(byName['ce-dogfood'].invocation.modelInvocable, false, 'ce-dogfood should stay manual-only')
+  const polish = byName['ce-polish']
   assert.equal(polish.invocation.userInvocable, true)
-  const adapter = all.find((s) => s.name === 'ce-dsh-host')
+  const adapter = byName['ce-dsh-host']
   assert.equal(adapter.invocation.modelInvocable, true)
 })
 

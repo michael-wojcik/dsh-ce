@@ -15,7 +15,21 @@ if (sourceType === 'git' && !/^[0-9a-f]{40}$/.test(commit ?? '')) {
   process.exit(2)
 }
 
+const indexPath = new URL('../index.json', import.meta.url)
+
+function existingPublishTimestamp(name, version) {
+  try {
+    const previous = JSON.parse(readFileSync(indexPath, 'utf8'))
+    const plugin = (previous.plugins ?? []).find((entry) => entry.name === name)
+    const release = (plugin?.versions ?? []).find((entry) => entry.version === version)
+    return Number.isInteger(release?.publishTimestamp) ? release.publishTimestamp : undefined
+  } catch {
+    return undefined
+  }
+}
+
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+const publishTimestamp = existingPublishTimestamp(pkg.name, pkg.version) ?? Math.floor(Date.now() / 1000)
 const source = sourceType === 'npm'
   ? { type: 'npm' }
   : { type: 'git', url: 'https://github.com/michael-wojcik/dsh-ce', commit }
@@ -28,7 +42,7 @@ const index = {
     {
       name: pkg.name,
       title: 'Compound Engineering',
-      description: 'Adds a Compound Engineering agent preset to DSH: the 38 CE skills scoped to that preset, a native ce_reviewer, and session-query memory bindings.',
+      description: 'Adds a Compound Engineering agent preset to DSH: the 39 CE skills scoped to that preset, a native ce_reviewer, and session-query memory bindings.',
       author: 'Michael Wojcik',
       homepage: pkg.homepage,
       repository: { url: pkg.repository.url.replace(/^git\+/, '').replace(/\.git$/, '') },
@@ -36,7 +50,7 @@ const index = {
       versions: [
         {
           version: pkg.version,
-          publishTimestamp: Math.floor(Date.now() / 1000),
+          publishTimestamp,
           source,
           engines: { dsh: pkg.engines.dsh },
         },
@@ -45,5 +59,5 @@ const index = {
   ],
 }
 
-writeFileSync(new URL('../index.json', import.meta.url), JSON.stringify(index, null, 2) + '\n')
+writeFileSync(indexPath, JSON.stringify(index, null, 2) + '\n')
 console.log('wrote index.json for ' + pkg.name + '@' + pkg.version + ' from ' + sourceType)

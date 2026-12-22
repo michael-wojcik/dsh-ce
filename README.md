@@ -31,7 +31,7 @@ CE is MIT, skills-only, and ships to fourteen hosts. Forking its prose is a main
 | **Preset-scoped skills** | bundle patch inserts preset `compound`; the provider and the skill tool mount inside it | **verified live**: CE session carried `ce-plan`/`ce-retro`/`ce-dsh-host`; a PTC session carried none |
 | **Native cross-model reviewer** | preset child `ce_reviewer` (`@deepseek-ai/dsh-tool-subagent`, `modelSelection`, `modelDiscovery`) plus `list_subagent_models` | **works live**: spawned child `agent-1` and returned its `reviewer-ok`; an independent peer needs a second route |
 | **Harness-native memory and state** | adapter overrides `ce-compound`'s session-history step with `session_search`/`session_event_search`, forbids the bundled decoders, maps phases to `team_task_*`, workspaces to `create_worktree`, PRs to Forge | **verified live**: memory answer matched the adapter; teamwork added `team_task_*` (40-tool schema); `create_worktree` present |
-| **Everything else** | `skills/` is a byte-for-byte copy of upstream at `ee46dde7` | verified by `diff -r` |
+| **Everything else** | `skills/` is a byte-for-byte copy of upstream at `b36a974c` | verified by `diff -r` |
 
 ## Install
 
@@ -57,9 +57,9 @@ The preset mounts a subagent tool named `ce_reviewer` and `list_subagent_models`
 
 ## Provenance and sync
 
-- Upstream: `EveryInc/compound-engineering-plugin` at `8f7614` (CE v3.38.2), 38 skills.
+- Upstream: `EveryInc/compound-engineering-plugin` at `b36a974c` (upstream main, 10 commits after CE v3.41.0), 39 skills.
 - `skills/` is unmodified; `skills/ce-dsh-host` is ours. `upstream.sha256` pins every vendored file, and a test fails when one byte drifts.
-- Re-sync against a CE checkout at the target tag:
+- Re-sync against a CE checkout at the target commit:
 
 ```sh
 node scripts/sync-upstream.mjs --from /path/to/compound-engineering --commit <sha> --dry-run
@@ -67,13 +67,13 @@ node scripts/sync-upstream.mjs --from /path/to/compound-engineering --commit <sh
 node --test test/*.test.mjs
 ```
 
-The script preserves `skills/ce-dsh-host`, removes skills upstream deleted, regenerates `upstream.sha256`, and updates `upstream.json`. The `sync-upstream` workflow runs every six hours against the latest CE release tag, validates, and updates one rolling PR.
+The script preserves `skills/ce-dsh-host`, removes skills upstream deleted, regenerates `upstream.sha256`, and updates `upstream.json`. The `sync-upstream` workflow runs every six hours against the latest CE release tag, validates, and updates one rolling PR. The pin may sit ahead of the latest release — it can track an upstream `main` commit newer than the newest release — so before syncing the workflow asks GitHub whether the release commit is a strict descendant of the pinned commit; if the pin is ahead it logs a notice and skips rather than downgrading, and sync resumes automatically with the first release that contains the pin.
 
 ## Automation
 
 The pipeline is hands-off except for npm's 2FA approval:
 
-1. **Sync** — every six hours (and on dispatch): read the latest CE release tag, sync, run `npm test` + `npm pack --dry-run`, push `sync/ce-latest`, open or update one PR, wait for the PR's checks, then merge.
+1. **Sync** — every six hours (and on dispatch): read the latest CE release tag, confirm with the GitHub compare API that the release commit is ahead of the pinned commit (skip with a notice if the pin is ahead, fail without syncing if it has diverged or the API cannot answer), sync, run `npm test` + `npm pack --dry-run`, push `sync/ce-latest`, open or update one PR, wait for the PR's checks, then merge.
 2. **Release on merge** — when a merge changes `upstream.json`, bump the patch version, commit `release: X.Y.Z`, and tag `vX.Y.Z`; the tag workflow stages the npm publish with provenance.
 3. **Index latest** — every 30 minutes: once npm's `latest` matches the package version, rebuild `index.json` and commit it.
 4. **npm approval** — still manual: a maintainer approves the staged version with 2FA in **Settings → Staged Packages**.
@@ -87,14 +87,14 @@ Steps 1–3 need a fine-grained PAT stored as `SYNC_TOKEN` with Contents read/wr
 node --test test/*.test.mjs
 ```
 
-9 tests: 39 skills served (38 CE + adapter), 9 manual-only honoured, bodies load, preset wiring asserted, and every vendored CE file matches `upstream.sha256`.
+17 tests: 40 skills served (39 CE + adapter), 8 manual-only honoured, the sync gate's in-process decisions and CLI contract exercised (including side-effect-free import), the sync workflow's compare direction asserted, bodies load, preset wiring asserted, and every vendored CE file matches `upstream.sha256`.
 
 ## Publishing
 
 - Repository: [michael-wojcik/dsh-ce](https://github.com/michael-wojcik/dsh-ce)
 - npm: [`dsh-ce`](https://www.npmjs.com/package/dsh-ce) is published. The tag workflow runs `npm stage publish --provenance`; a maintainer approves the staged version with 2FA in **Settings → Staged Packages** (npm requires this for every publish, including CI).
 - Market index: `index.json` (format 1), generated by `node scripts/build-market-index.mjs --commit <sha>`, served from the raw URL above
-- `npm pack --dry-run`: 501 files, 6.1 MB unpacked (skills, adapter, patch, manifests, licence, README)
+- `npm pack --dry-run`: 527 files, 6.8 MB unpacked (skills, adapter, patch, manifests, licence, README)
 - CI: `.github/workflows/test.yml` on every push; `.github/workflows/sync-upstream.yml` every six hours; `.github/workflows/publish.yml` on tags
 
 The bundle needs no setup beyond `dsh plugin add` and a session on preset `compound`.
