@@ -1,0 +1,117 @@
+{
+  "receipts": 1,
+  "speakers": [
+    "michael-wojcik"
+  ],
+  "terms": [],
+  "gaps": [
+    {
+      "term": "work.main-branch",
+      "ask": "Which work is welcome under the contributor contract?",
+      "says": "Welcome main-branch work from anyone; a human reviews within 7 days.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.main-branch.must.tests",
+      "ask": "What must main-branch work show?",
+      "says": "The repository's saved checks must pass.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.main-branch.must.proof",
+      "ask": "What evidence must a main-branch repair show?",
+      "says": "The failing check is reproduced before the repair and passes after it.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.bugs",
+      "ask": "Which work is welcome under the contributor contract?",
+      "says": "Welcome bug fixes from anyone; a human reviews within 7 days.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.bugs.must.tests",
+      "ask": "What must bug-fix work show?",
+      "says": "The repository's saved checks must pass.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.bugs.must.proof",
+      "ask": "What evidence must a bug fix show?",
+      "says": "A regression test fails before the fix and passes after it.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.tests",
+      "ask": "Which work is welcome under the contributor contract?",
+      "says": "Welcome tests work from anyone; a human reviews within 7 days.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.tests.must.tests",
+      "ask": "What must tests work show?",
+      "says": "The repository's saved checks must pass.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.tests.must.coverage",
+      "ask": "What evidence must new or corrected tests show?",
+      "says": "The new tests exercise the stated behavior and fail when that behavior is removed.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.docs",
+      "ask": "Which work is welcome under the contributor contract?",
+      "says": "Welcome documentation work from anyone; a human reviews within 7 days.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.docs.must.tests",
+      "ask": "What must documentation work show?",
+      "says": "The repository's saved checks must pass.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.docs.must.accuracy",
+      "ask": "What evidence must documentation work show?",
+      "says": "Examples and commands were checked against the current behavior.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.refactoring",
+      "ask": "Which work is welcome under the contributor contract?",
+      "says": "Welcome refactoring work from anyone; a human reviews within 7 days.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.refactoring.must.tests",
+      "ask": "What must refactoring work show?",
+      "says": "The repository's saved checks must pass.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.refactoring.must.behavior",
+      "ask": "What evidence must refactoring work show?",
+      "says": "Behavior and public names stay unchanged.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.dependencies",
+      "ask": "Which work is welcome under the contributor contract?",
+      "says": "Welcome dependency updates from anyone; a human reviews within 7 days.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.dependencies.must.tests",
+      "ask": "What must dependency work show?",
+      "says": "The repository's saved checks must pass.",
+      "answered": "2026-12-22"
+    },
+    {
+      "term": "work.dependencies.must.compatibility",
+      "ask": "What evidence must a dependency update show?",
+      "says": "The dependency changelog was reviewed and existing tests pass with the updated dependency.",
+      "answered": "2026-12-22"
+    }
+  ]
+}
