@@ -50,7 +50,7 @@ jobs:
             if [ "$status" = "behind" ]; then
               echo "::notice::Pinned commit $current is ahead of the latest release $tag ($sha); waiting for a release that contains the pin."
             else
-              echo "already synced to $sha"
+              echo "Compare status is identical: the release $sha tree matches pinned $current; nothing to sync."
             fi
             exit 0
           fi

@@ -3,6 +3,8 @@
 // Pure decision logic: the workflow fetches the GitHub compare status and passes it in.
 // Usage: node scripts/sync-gate.mjs --current <40-hex> --candidate <40-hex> --status <ahead|identical|behind|diverged>
 // stdout: exactly one token: proceed | skip (exit 0) or refuse (exit 1); exit 2 = usage error
+import { pathToFileURL } from 'node:url'
+
 const SHA_RE = /^[0-9a-f]{40}$/i
 
 export function decideSync({ current, candidate, status }) {
@@ -42,4 +44,6 @@ function main(argv) {
   return result.decision === 'refuse' ? 1 : 0
 }
 
-process.exitCode = main(process.argv)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = main(process.argv)
+}

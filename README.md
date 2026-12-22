@@ -59,7 +59,7 @@ The preset mounts a subagent tool named `ce_reviewer` and `list_subagent_models`
 
 - Upstream: `EveryInc/compound-engineering-plugin` at `b36a974c` (upstream main, 10 commits after CE v3.41.0), 39 skills.
 - `skills/` is unmodified; `skills/ce-dsh-host` is ours. `upstream.sha256` pins every vendored file, and a test fails when one byte drifts.
-- Re-sync against a CE checkout at the target tag:
+- Re-sync against a CE checkout at the target commit:
 
 ```sh
 node scripts/sync-upstream.mjs --from /path/to/compound-engineering --commit <sha> --dry-run
@@ -67,7 +67,7 @@ node scripts/sync-upstream.mjs --from /path/to/compound-engineering --commit <sh
 node --test test/*.test.mjs
 ```
 
-The script preserves `skills/ce-dsh-host`, removes skills upstream deleted, regenerates `upstream.sha256`, and updates `upstream.json`. The `sync-upstream` workflow runs every six hours against the latest CE release tag, validates, and updates one rolling PR. The pin may sit ahead of the latest release — it currently pins upstream `main` ten commits past `compound-engineering-v3.41.0` — so before syncing the workflow asks GitHub whether the release commit is a strict descendant of the pinned commit; if the pin is ahead it logs a notice and skips rather than downgrading, and sync resumes automatically with the first release that contains the pin.
+The script preserves `skills/ce-dsh-host`, removes skills upstream deleted, regenerates `upstream.sha256`, and updates `upstream.json`. The `sync-upstream` workflow runs every six hours against the latest CE release tag, validates, and updates one rolling PR. The pin may sit ahead of the latest release — it can track an upstream `main` commit newer than the newest release — so before syncing the workflow asks GitHub whether the release commit is a strict descendant of the pinned commit; if the pin is ahead it logs a notice and skips rather than downgrading, and sync resumes automatically with the first release that contains the pin.
 
 ## Automation
 
@@ -87,7 +87,7 @@ Steps 1–3 need a fine-grained PAT stored as `SYNC_TOKEN` with Contents read/wr
 node --test test/*.test.mjs
 ```
 
-15 tests: 40 skills served (39 CE + adapter), 8 manual-only honoured, the sync gate proved never to move a newer pin backwards, bodies load, preset wiring asserted, and every vendored CE file matches `upstream.sha256`.
+17 tests: 40 skills served (39 CE + adapter), 8 manual-only honoured, the sync gate's in-process decisions and CLI contract exercised (including side-effect-free import), the sync workflow's compare direction asserted, bodies load, preset wiring asserted, and every vendored CE file matches `upstream.sha256`.
 
 ## Publishing
 
