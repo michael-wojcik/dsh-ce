@@ -1,0 +1,26 @@
+# AFG repository policy for dsh-ce. See skills/afg/SKILL.md.
+autonomous_profile: cautious
+autonomous_motions:
+  - main-red
+  - bugs
+  - backlog
+  - stack
+  - security
+  - climb
+  - create
+autonomous_landing: pull-request
+autonomous_ci: required
+autonomous_checks:
+  - run: npm ci && npm test && npm pack --dry-run
+autonomous_judges:
+  - test/**
+  - .github/workflows/**
+  - package.json
+  - package-lock.json
+  - scripts/clean-pycache.mjs
+autonomous_trusted_authors:
+  - michael-wojcik
+  - "dependabot[bot]"
+autonomous_rules:
+  - "Do not edit files listed in `upstream.sha256`; upstream-managed skills change only through an explicit upstream sync approved by the owner."
+autonomous_open_pr_cap: 5
