@@ -37,6 +37,27 @@ jobs:
             echo "already synced to $sha"
             exit 0
           fi
+          if ! status=$(gh api "repos/EveryInc/compound-engineering-plugin/compare/${current}...${sha}" --jq .status); then
+            echo "::error::Could not compare release commit $sha with pinned commit $current; refusing to sync until the compare succeeds."
+            exit 1
+          fi
+          echo "pinned commit: $current; compare status vs release $sha: $status"
+          if ! decision=$(node scripts/sync-gate.mjs --current "$current" --candidate "$sha" --status "$status"); then
+            echo "::error::Refusing to sync $tag ($sha): compare status '$status' against pinned $current is not a safe upgrade. Manual review required."
+            exit 1
+          fi
+          if [ "$decision" = "skip" ]; then
+            if [ "$status" = "behind" ]; then
+              echo "::notice::Pinned commit $current is ahead of the latest release $tag ($sha); waiting for a release that contains the pin."
+            else
+              echo "already synced to $sha"
+            fi
+            exit 0
+          fi
+          if [ "$decision" != "proceed" ]; then
+            echo "::error::Sync gate returned unexpected decision '$decision'; refusing to sync."
+            exit 1
+          fi
           node scripts/sync-upstream.mjs --from /tmp/ce --commit "$sha"
           npm test
           npm pack --dry-run

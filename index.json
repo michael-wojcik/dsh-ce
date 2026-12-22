@@ -11,7 +11,7 @@
     {
       "name": "dsh-ce",
       "title": "Compound Engineering",
-      "description": "Adds a Compound Engineering agent preset to DSH: the 38 CE skills scoped to that preset, a native ce_reviewer, and session-query memory bindings.",
+      "description": "Adds a Compound Engineering agent preset to DSH: the 39 CE skills scoped to that preset, a native ce_reviewer, and session-query memory bindings.",
       "author": "Michael Wojcik",
       "homepage": "https://github.com/michael-wojcik/dsh-ce#readme",
       "repository": {
@@ -31,7 +31,7 @@
       "versions": [
         {
           "version": "0.1.4",
-          "publishTimestamp": 1795261332,
+          "publishTimestamp": 1797908143,
           "source": {
             "type": "npm"
           },

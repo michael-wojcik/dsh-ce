@@ -21,9 +21,15 @@ A case a stated condition already covers is not a finding; answer it with the co
 ## Routes and loading
 
 - Every route ends in a result, a routed action, a required question, or a blocker. That includes pipeline, headless, lite, no-artifact, and failure paths. Routes reachable without a user end without a blocking question, and they report success only on positive evidence.
+- A gate that accepts an artifact, file, or recorded phrase as proof that a required step happened also requires that proof to come from outside the run it gates. A run that can write its own receipt can approve itself, so evidence this run wrote or edited does not open the gate.
 - A condition that decides a mutation, an ask, or the next route is in always-loaded prose, or it is read before the first step it governs. Reference pointers often go unread on Codex.
 - A contract that several paths depend on lives in a reference every one of those paths reads.
+- A step that gathers input for a runnable command comes before that command's block, and the command shows a slot for the input. Agents run a command block when they reach it, so a step placed after the block is often skipped.
 - A blocking question offers at most three explicit options and no explicit "Other", because Codex's question tool renders no more and adds its own.
+
+## Cited sources
+
+- A rule that requires the agent to open or check a web page before citing it also says that a search result listing the page does not count as opening it. Without that clause Codex cites pages it only saw in search results, dead links included (`docs/solutions/skill-design/web-citations-need-search-results-excluded.md`).
 
 ## Handoffs
 
@@ -52,6 +58,7 @@ The authoring statement is "Temp directories" in `docs/solutions/skill-design/po
 
 - A directory that something must rediscover without being handed its path (a later invocation that resumes state, attaches to a live session, or polls a job it did not start) is created under the scratch-root preamble copied from a shipped skill. Only a known root makes it findable.
 - A directory whose absolute path is passed to everything that uses it, including a worker the run starts and later polls, may be a unique `mktemp -d "${TMPDIR:-/tmp}/<name>-XXXXXX"`. It is created private (0700) and atomically, so moving it under the scratch root adds no privacy. Asking for that move is not a finding.
+- A temp path that leaves Bash as text (printed for the agent's file tools, or written into a subagent brief or a prompt file) is converted with `cygpath -m` when `cygpath` exists. Git Bash rewrites a `/tmp` path only when it is an argument to a native program; native tools that receive it as text resolve it to `<current drive>:\tmp` (#2180).
 - No skill creates a temp directory with a fixed name or a name from an optional tool such as `openssl`. Two runs then share a path, or a missing tool collapses every run onto one.
 
 ## Edits that move or shrink text
