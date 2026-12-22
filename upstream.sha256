@@ -102,7 +102,7 @@ b1b17b62ff98a790f5d2473fcfdc63b26eb1af54caf8d6ca659e5e68911994a9  ce-code-review
 4f6757d6b6735a2ef31e3006563f11d48b5454a867fc9ecde8efcb4d32e3881b  ce-code-review/references/subagent-model.md
 5fc9348d099ca67da95adfd31907bb9d8ccb5ee0101b11211179028b15307095  ce-code-review/references/subagent-template.md
 8e291e5eacfb96f9dc6f661796a9d1b3aff1827571d71c3e70f0ae6bf0363e8a  ce-code-review/references/validator-batch-template.md
-d8fb285814fce654c620177342527836f009e7169b5a852c35eb1b5e67566cfc  ce-code-review/scripts/cross-model-adversarial-review.sh
+c453076e3c2cdceedfb4f57fcd0a574c8e1373c7badb64539ce2e1421762dfbd  ce-code-review/scripts/cross-model-adversarial-review.sh
 9b06561d056241bb4abfe56cf60f6d7a4ebc50ab634ea1aaf924ff2039181894  ce-code-review/scripts/findings-mechanics.py
 c4724c5a5486f9ea133cd55edda2f8ab440de0ba3e016f65cf913ca9401e531f  ce-code-review/scripts/packs-resolve.py
 bf177d5142120d024b59d8285bbfea45505b6a226c333ddb4afc069228032412  ce-code-review/scripts/peer-job-runner.py
@@ -193,7 +193,7 @@ e5a1a4e94ab34dc61328bd49a3ad54931ec6c4d8dce8525b79d4650c640f2a18  ce-doc-review/
 ef5e5bca656d70b3dcd5ee631db09fa9fd11445080e4ba7d56f257e9b53a78aa  ce-doc-review/references/subagent-template.md
 077a782ec6b1b062a7379807fe205cafb3f79934cb0d2f4b61259d25f23bc416  ce-doc-review/references/synthesis-and-presentation.md
 1f1d5a43d50cca885903c81b341dca8a40f717ae4bec2901917e20f21db90fb5  ce-doc-review/references/walkthrough.md
-232d70df66e3ac190ae19ccf453c15a3643dd7cd57860329554583da89ed3f41  ce-doc-review/scripts/cross-model-doc-review.sh
+42c25bfeffad9d55420b4e6ffafe935058210e6f181dd9a57ced729e226ae39f  ce-doc-review/scripts/cross-model-doc-review.sh
 c4724c5a5486f9ea133cd55edda2f8ab440de0ba3e016f65cf913ca9401e531f  ce-doc-review/scripts/packs-resolve.py
 bf177d5142120d024b59d8285bbfea45505b6a226c333ddb4afc069228032412  ce-doc-review/scripts/peer-job-runner.py
 065bdb78740ee53928d6937a8d2bbe0923bac9f13a482d4617553df30b49112f  ce-dogfood/SKILL.md
@@ -345,7 +345,7 @@ f1c7f30b3df8008182e9dc8abf1cb023e79cf39ce7c8985ef619e4df6f3e4d45  ce-pov/referen
 95c0b73c5cf7bb747c287fa96e225d48a0a1b7742e136f72ffb70fa698e0f6ce  ce-pov/references/method.md
 e2cb3fcee61351eb4946a358ea10e9d22ee4dc6cd3e83fa256b07d6671ea3028  ce-pov/references/pov-schema.json
 f3d4a5f39aac00138bc7aed674a00da478f5811087769861b600ba93f5dc176c  ce-pov/references/report.md
-db559601ff3899de2f4eeb79edf091c9a947528f706edc5503f23dd2b9b7d00d  ce-pov/scripts/cross-model-pov.sh
+6284ef6c34580f2e27ae4c1091ba5b5a2e86e910224b3a955f84542e294882e0  ce-pov/scripts/cross-model-pov.sh
 bf177d5142120d024b59d8285bbfea45505b6a226c333ddb4afc069228032412  ce-pov/scripts/peer-job-runner.py
 aa53c3994a2c682cdf07e44bfe952a4c3a192a1a39ba701a6f3d101246e10e85  ce-product-pulse/SKILL.md
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  ce-product-pulse/agents/openai.yaml
