@@ -124,10 +124,10 @@ jobs:
           version=$(node -p "require('./package.json').version")
           echo "Release state: ${CHECK_STATE:-not-checked}"
           case "${ORDER_STATE}:${CHECK_STATE}:${PUBLISH_OUTCOME}:${VERIFY_OUTCOME}" in
-            superseded:::)
+            superseded::skipped:skipped)
               echo "::notice::v${version} is superseded by a newer release; nothing was published."
               ;;
-            current:published::success)
+            current:published:skipped:success)
               echo "::notice::dsh-ce@${version} is already published; the version and latest tag were verified."
               ;;
             current:new:success:success)

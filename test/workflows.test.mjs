@@ -344,12 +344,12 @@ test('report step announces a verified direct publish, verified already-publishe
   assert.ok(publishedNow.stdout.includes(`Published dsh-ce@${VERSION} directly to npm with trusted publishing; npm publish was asked to attach provenance.`))
   assert.doesNotMatch(publishedNow.stdout, /approval|staged|2FA/i)
 
-  const already = runReport({ orderState: 'current', checkState: 'published', verifyOutcome: 'success' })
+  const already = runReport({ orderState: 'current', checkState: 'published', publishOutcome: 'skipped', verifyOutcome: 'success' })
   assert.equal(already.status, 0, already.stderr)
   assert.ok(already.stdout.includes(`dsh-ce@${VERSION} is already published; the version and latest tag were verified.`))
   assert.doesNotMatch(already.stdout, /approval|staged|2FA/i)
 
-  const superseded = runReport({ orderState: 'superseded' })
+  const superseded = runReport({ orderState: 'superseded', publishOutcome: 'skipped', verifyOutcome: 'skipped' })
   assert.equal(superseded.status, 0, superseded.stderr)
   assert.ok(superseded.stdout.includes(`v${VERSION} is superseded by a newer release; nothing was published.`))
   assert.doesNotMatch(superseded.stdout, /approval|staged|2FA/i)
@@ -362,8 +362,10 @@ test('report step fails closed on an impossible or incomplete release outcome', 
     { orderState: 'current', checkState: 'new', publishOutcome: 'failure', verifyOutcome: 'skipped' },
     { orderState: 'current', checkState: 'new', publishOutcome: 'success', verifyOutcome: 'failure' },
     { orderState: 'current', checkState: 'published' },
-    { orderState: 'current', checkState: 'published', verifyOutcome: 'failure' },
+    { orderState: 'current', checkState: 'published', publishOutcome: 'skipped' },
+    { orderState: 'current', checkState: 'published', publishOutcome: 'skipped', verifyOutcome: 'failure' },
     { orderState: 'current', checkState: 'published', publishOutcome: 'success', verifyOutcome: 'success' },
+    { orderState: 'superseded' },
     { orderState: 'superseded', checkState: 'new', publishOutcome: 'success', verifyOutcome: 'success' },
   ]) {
     const result = runReport(states)
