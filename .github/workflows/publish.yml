@@ -55,12 +55,26 @@ jobs:
             exit 0
           fi
 
-          if grep -Fxq 'npm error code E409' "$log" && {
-            grep -Fxq "npm error 409 Conflict - POST https://registry.npmjs.org/-/stage/package/dsh-ce - Cannot stage previously published version \"$version\"" "$log" ||
-            grep -Fxq "npm error 409 Conflict - POST https://registry.npmjs.org/-/stage/package/dsh-ce - Cannot publish over previously staged version \"$version\"" "$log"
-          }; then
-            echo "state=already-staged" >> "$GITHUB_OUTPUT"
-            echo "::notice::dsh-ce@${version} is already staged; no new staging request was created."
+          # npm-registry-fetch prints the registry's error text verbatim. Real
+          # duplicate-version conflicts end with a period; accept the exact
+          # full line with or without one, and nothing looser.
+          is_duplicate_conflict() {
+            local phrase suffix
+            for phrase in \
+              'Cannot stage previously published version' \
+              'Cannot publish over previously staged version'; do
+              for suffix in '' '.'; do
+                if grep -Fxq "npm error 409 Conflict - POST https://registry.npmjs.org/-/stage/package/dsh-ce - ${phrase} \"${version}\"${suffix}" "$log"; then
+                  return 0
+                fi
+              done
+            done
+            return 1
+          }
+
+          if grep -Fxq 'npm error code E409' "$log" && is_duplicate_conflict; then
+            echo "state=already-exists" >> "$GITHUB_OUTPUT"
+            echo "::notice::npm already records dsh-ce@${version} as staged, published, or still processing; no new staging request was created. Check npm Settings -> Staged Packages or npm view dsh-ce@${version}."
             exit 0
           fi
 
@@ -74,8 +88,8 @@ jobs:
           echo "Release state: $CHECK_STATE"
           if [ "$STAGE_STATE" = "staged" ]; then
             echo "::notice::Staged dsh-ce@${version}. A maintainer approves it with 2FA in npm Settings -> Staged Packages."
-          elif [ "$STAGE_STATE" = "already-staged" ]; then
-            echo "::notice::dsh-ce@${version} is already staged and awaiting approval. A maintainer approves it with 2FA in npm Settings -> Staged Packages."
+          elif [ "$STAGE_STATE" = "already-exists" ]; then
+            echo "::notice::npm already records dsh-ce@${version} as staged, published, or still processing. Check npm Settings -> Staged Packages or npm view dsh-ce@${version}."
           elif [ "$CHECK_STATE" = "published" ]; then
             echo "dsh-ce@${version} is already published; nothing to stage."
           fi
