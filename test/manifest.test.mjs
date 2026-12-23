@@ -5,7 +5,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
-const yaml = (await import('js-yaml')).default
+const yaml = await import('js-yaml')
 
 test('bundle manifest declares the patch', () => {
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
