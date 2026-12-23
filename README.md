@@ -4,7 +4,7 @@
 
 A DeepSeek Harness integration layer for [Compound Engineering](https://github.com/EveryInc/compound-engineering-plugin) (CE). CE's skills are vendored **unmodified** from upstream; everything DSH-specific lives in this package.
 
-**Status:** verified live in the desktop app — preset-scoped catalog, a working `ce_reviewer` that spawns a child, the session-query memory binding, and `team_task_*` when teamwork is enabled. The repo is public at [michael-wojcik/dsh-ce](https://github.com/michael-wojcik/dsh-ce); published on npm as [`dsh-ce`](https://www.npmjs.com/package/dsh-ce). Reviewer independence needs a second configured provider.
+**Status:** public at [michael-wojcik/dsh-ce](https://github.com/michael-wojcik/dsh-ce) and published on npm as [`dsh-ce`](https://www.npmjs.com/package/dsh-ce). The preset-scoped catalog, reviewer spawning, session-query memory binding, and opt-in `team_task_*` coordination are verified in the desktop app. This release is aligned with DSH 0.4.0-alpha.1: the preset restores the complete Standard capability surface, and the orchestration adapter documents the subagent controls that runtime actually provides. Reviewer independence still needs a second configured provider.
 
 ## Verifying the composition without restarting the app
 
@@ -20,9 +20,9 @@ Without the registry row the preset reports `pending (waiting for service: agent
 
 ## Preset maintenance
 
-A preset's `config.plugins` list is a **full replacement** for the host plane, not an addition to it. DSH's web bundle disables host-plane rows for capabilities that must run per Agent — today that includes compaction, delegation, and tool-result pruning — and every preset must mount its own copy.
+A preset's `config.plugins` list is a **full replacement** for the host plane, not an addition to it or an overlay on Standard. DSH's web bundle disables host-plane rows for capabilities that must run per Agent, so each preset mounts its own copy. The Compound Engineering preset therefore mirrors Standard's complete current list before adding its three CE rows.
 
-When DSH moves a host-plane capability into presets, mirror it here. Compaction is the cautionary case: `0.1.2` mounted no `compaction` group, so compound sessions silently had no automatic pressure condensation, no context-overflow recovery, and no `/compact`. The regression test in `test/manifest.test.mjs` asserts the group's shape; extend that pattern whenever a new per-Agent capability moves out of the host plane.
+That includes the ordinary tool surface (`/goal`, planning mode, web access, Cordis inspection, presentation, documents), background progress updates, platform-selected shell tools, skills supplied by the installed DSH, both subagent tools and their controls, and the compaction group that earlier releases also missed. The list is a versioned mirror: before widening `package.json`'s DSH engine range, diff the host's `presets/standard.patch.yml` against this file, copy any changed plugin configuration, and update `test/manifest.test.mjs`. The one intentional CE-specific override is `tool-subagent-control.config.interrupt: true` (Standard uses `false`), so CE's bounded dispatches can stop outstanding local work at their deadline. Its inventory pins every row in order, the platform and profile gates, that override, the single model-discovery owner, and the fact that `ce-team-tools` supplies only the shared board. Keeping one discovery owner matters: DSH permits only one `list_subagent_models` registration per tool scope, so `ce_reviewer` shares discovery with the general `subagent` tool rather than claiming it twice.
 
 ## Why this exists
 
@@ -31,19 +31,19 @@ CE is MIT, skills-only, and ships to fourteen hosts. Forking its prose is a main
 | Pillar | Where it lives | Status |
 | --- | --- | --- |
 | **Preset-scoped skills** | bundle patch inserts preset `compound`; the provider and the skill tool mount inside it | **verified live**: CE session carried `ce-plan`/`ce-retro`/`ce-dsh-host`; a PTC session carried none |
-| **Native cross-model reviewer** | preset child `ce_reviewer` (`@deepseek-ai/dsh-tool-subagent`, `modelSelection`, `modelDiscovery`) plus `list_subagent_models` | **works live**: spawned child `agent-1` and returned its `reviewer-ok`; an independent peer needs a second route |
-| **Harness-native memory and state** | adapter overrides `ce-compound`'s session-history step with `session_search`/`session_event_search`, forbids the bundled decoders, maps phases to `team_task_*`, workspaces to `create_worktree`, PRs to Forge | **verified live**: memory answer matched the adapter; teamwork added `team_task_*` (40-tool schema); `create_worktree` present |
+| **Native cross-model reviewer** | preset child `ce_reviewer` (`@deepseek-ai/dsh-tool-subagent`, `modelSelection`) alongside the general fresh `subagent` tool and its model fields; discovery is owned by `tool-subagent` | **works live**: spawned a child and returned its report; `ce_reviewer` is a named route into the same runtime, not a second provider, and an independent peer needs a second configured route |
+| **Harness-native memory and state** | adapter overrides `ce-compound`'s session-history step with `session_search`/`session_event_search`, forbids the bundled decoders, maps phases to `team_task_*`, workspaces to `create_worktree`, PRs to Forge | **verified live**: memory answer matched the adapter; with Team mode on, the root gets the four `team_task_*` tools and ordinary subagents still work with Team mode off |
 | **Everything else** | `skills/` is a byte-for-byte copy of upstream at `b36a974c` | verified by `diff -r` |
 
 ## Install
 
-From GitHub today:
+From GitHub:
 
 ```sh
 dsh plugin --profile web add git+https://github.com/michael-wojcik/dsh-ce.git
 ```
 
-From npm once published:
+From npm:
 
 ```sh
 dsh plugin --profile web add dsh-ce
@@ -55,7 +55,7 @@ To install from Discover, enable the experimental **Custom plugin indexes** plug
 
 ## The reviewer
 
-The preset mounts a subagent tool named `ce_reviewer` and `list_subagent_models`. Model ids are returned only when a provider argument is supplied. With one configured provider an independent peer is impossible; the adapter requires the model to say so rather than substituting the session model.
+The preset mounts the general-purpose `subagent` and `subagent_fork` tools, their controls, and a named spawn tool `ce_reviewer`. All three are instances of `@deepseek-ai/dsh-tool-subagent`; `ce_reviewer` is reserved for review by the adapter and does not create another provider or a technically narrower schema. Only the general `subagent` row owns `modelDiscovery`, which backs `list_subagent_models`. Model ids are returned only when a provider argument is supplied, and with one configured provider an independent peer is impossible. The adapter requires the model to say so rather than substituting the session model.
 
 ## Provenance and sync
 
@@ -107,7 +107,7 @@ After the first successful OIDC staging run, delete the now-unused `NPM_TOKEN` s
 node --test test/*.test.mjs
 ```
 
-The suite covers 40 skills served (39 CE + adapter), 8 manual-only honoured, the sync gate's in-process decisions and CLI contract exercised (including side-effect-free import), the sync workflow's compare direction asserted, bodies load, preset wiring asserted, every vendored CE file matching `upstream.sha256`, the npm 12/OIDC workflow invariants, and the stage step's idempotent conflict handling.
+The suite covers 40 skills served (39 CE + adapter), the adapter's current DSH subagent and board contract, the complete Standard preset inventory and platform gates, single-owner model discovery, manual-only honouring, sync-gate decisions, workflow invariants, every vendored CE file matching `upstream.sha256`, and npm 12/OIDC staging.
 
 ## Contributing
 
