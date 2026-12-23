@@ -19,6 +19,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install npm 12
+        run: npm install -g npm@12.2.3
+      - run: npm --version
       - run: npm ci
       - name: Sync to the latest Compound Engineering release
         env:

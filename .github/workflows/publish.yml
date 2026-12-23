@@ -18,29 +18,64 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-      - run: npm install -g npm@11
+      - name: Install npm 12
+        run: npm install -g npm@12.2.3
+      - run: npm --version
       - run: npm ci
       - run: npm test
       - name: Check release state
         id: check
         run: |
+          set -euo pipefail
           version=$(node -p "require('./package.json').version")
           if npm view "dsh-ce@$version" version >/dev/null 2>&1; then
             echo "state=published" >> "$GITHUB_OUTPUT"
-          elif npm stage list dsh-ce 2>/dev/null | grep -q "version: $version"; then
-            echo "state=staged" >> "$GITHUB_OUTPUT"
           else
             echo "state=new" >> "$GITHUB_OUTPUT"
           fi
       - name: Stage the release for maintainer approval
+        id: stage
         if: steps.check.outputs.state == 'new'
-        run: npm stage publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          log="$RUNNER_TEMP/npm-stage.log"
+
+          # OIDC authenticates npm stage publish. An OIDC trust token cannot list
+          # staged versions, so make reruns idempotent with the registry's
+          # duplicate-version conflict instead of a long-lived npm token.
+          set +e
+          npm --no-color stage publish --provenance --access public >"$log" 2>&1
+          status=$?
+          set -e
+          cat "$log"
+
+          if [ "$status" -eq 0 ]; then
+            echo "state=staged" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if grep -Fxq 'npm error code E409' "$log" && {
+            grep -Fxq "npm error 409 Conflict - POST https://registry.npmjs.org/-/stage/package/dsh-ce - Cannot stage previously published version \"$version\"" "$log" ||
+            grep -Fxq "npm error 409 Conflict - POST https://registry.npmjs.org/-/stage/package/dsh-ce - Cannot publish over previously staged version \"$version\"" "$log"
+          }; then
+            echo "state=already-staged" >> "$GITHUB_OUTPUT"
+            echo "::notice::dsh-ce@${version} is already staged; no new staging request was created."
+            exit 0
+          fi
+
+          exit "$status"
       - name: Report approval step
+        env:
+          CHECK_STATE: ${{ steps.check.outputs.state }}
+          STAGE_STATE: ${{ steps.stage.outputs.state }}
         run: |
           version=$(node -p "require('./package.json').version")
-          echo "Release state: ${{ steps.check.outputs.state }}"
-          if [ "${{ steps.check.outputs.state }}" = "new" ]; then
+          echo "Release state: $CHECK_STATE"
+          if [ "$STAGE_STATE" = "staged" ]; then
             echo "::notice::Staged dsh-ce@${version}. A maintainer approves it with 2FA in npm Settings -> Staged Packages."
+          elif [ "$STAGE_STATE" = "already-staged" ]; then
+            echo "::notice::dsh-ce@${version} is already staged and awaiting approval. A maintainer approves it with 2FA in npm Settings -> Staged Packages."
+          elif [ "$CHECK_STATE" = "published" ]; then
+            echo "dsh-ce@${version} is already published; nothing to stage."
           fi
