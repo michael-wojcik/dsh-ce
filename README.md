@@ -76,7 +76,7 @@ The script preserves `skills/ce-dsh-host`, removes skills upstream deleted, rege
 The pipeline is hands-off except for npm's 2FA approval:
 
 1. **Sync** — every six hours (and on dispatch): read the latest CE release tag, confirm with the GitHub compare API that the release commit is ahead of the pinned commit (skip with a notice if the pin is ahead, fail without syncing if it has diverged or the API cannot answer), sync, run `npm test` + `npm pack --dry-run`, push `sync/ce-latest`, open or update one PR, wait for the PR's checks, then merge.
-2. **Release on merge** — when a merge changes `upstream.json`, bump the patch version, commit `release: X.Y.Z`, and tag `vX.Y.Z`; the tag workflow stages the npm publish with provenance.
+2. **Release on merge** — whenever a PR is merged into `main` (regardless of which files it touched), bump the patch version, commit `release: X.Y.Z`, and tag `vX.Y.Z`; the tag workflow stages the npm publish with provenance. Direct pushes and bot commits such as Index latest do not trigger a release.
 3. **Index latest** — every 30 minutes: once npm's `latest` matches the package version, rebuild `index.json` and commit it.
 4. **npm approval** — still manual: a maintainer approves the staged version with 2FA in **Settings → Staged Packages**.
 5. **App update** — still manual: Plugins shows Update available.

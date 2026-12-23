@@ -39,7 +39,8 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: Report approval step
         run: |
+          version=$(node -p "require('./package.json').version")
           echo "Release state: ${{ steps.check.outputs.state }}"
           if [ "${{ steps.check.outputs.state }}" = "new" ]; then
-            echo "::notice::Staged dsh-ce@$(node -p 'require(\"./package.json\").version'). A maintainer approves it with 2FA in npm Settings -> Staged Packages."
+            echo "::notice::Staged dsh-ce@${version}. A maintainer approves it with 2FA in npm Settings -> Staged Packages."
           fi
