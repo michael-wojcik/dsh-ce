@@ -73,15 +73,33 @@ The script preserves `skills/ce-dsh-host`, removes skills upstream deleted, rege
 
 ## Automation
 
-The pipeline is hands-off except for npm's 2FA approval:
+The pipeline is hands-off except for npm's 2FA approval. Every workflow that runs npm installs the exact CLI version `npm@12.2.3` on Node 22 before its first npm command, so CI and local verification use the same release. npm 12 enables its install-time protections by default: dependency lifecycle scripts and implicit node-gyp builds are blocked unless allowed, and git or remote dependencies are not fetched unless allowed. `dsh-ce` needs no allowlist: its only dependencies are the registry tarballs `js-yaml` and `argparse`, neither has install scripts, and the root `prepack` script runs only when this package is packed. Package-level allowlists are therefore intentionally absent rather than disabling the defaults.
+
+The pipeline:
 
 1. **Sync** — every six hours (and on dispatch): read the latest CE release tag, confirm with the GitHub compare API that the release commit is ahead of the pinned commit (skip with a notice if the pin is ahead, fail without syncing if it has diverged or the API cannot answer), sync, run `npm test` + `npm pack --dry-run`, push `sync/ce-latest`, open or update one PR, wait for the PR's checks, then merge.
 2. **Release on merge** — every push to `main` runs a read-only `detect` job that asks GitHub which pull requests are associated with the pushed head commit. Only a commit that belongs to a merged PR (regardless of which files it touched, and for merge, squash, and rebase merges alike) enters the serialized `release` job (job-level concurrency group `release-on-merge`, `cancel-in-progress: false`, `queue: max`, so pending releases queue in FIFO order instead of replacing one another). It bumps the patch version, commits `release: X.Y.Z` carrying a `Release-Source: <sha>` trailer, creates the annotated tag `vX.Y.Z` recording the same source, and pushes `main` and the tag atomically; the tag push starts `publish.yml`, which stages the npm publish with provenance. A rerun whose source merge commit already appears in a published release tag exits as already released without bumping again. Direct pushes, release commits, and bot commits such as Index latest are not associated with a merged PR, so they are skipped before entering the release queue.
 3. **Index latest** — every 30 minutes: once npm's `latest` matches the package version, rebuild `index.json` and commit it.
-4. **npm approval** — still manual: a maintainer approves the staged version with 2FA in **Settings → Staged Packages**.
+4. **npm staging and approval** — `publish.yml` authenticates to npm with GitHub OIDC and stages with provenance; a maintainer still approves the staged version with 2FA in **Settings → Staged Packages**.
 5. **App update** — still manual: Plugins shows Update available.
 
 Steps 1–3 need a fine-grained PAT stored as `SYNC_TOKEN` with Contents read/write, Pull requests read/write, and Checks read. Without it, read-only runs stay green but any run that must push, tag, or merge fails with a message naming the missing secret.
+
+`publish.yml` has `id-token: write` and supplies no npm token environment variable. It never runs direct `npm publish`; its only npm authentication is the short-lived token exchanged from GitHub's OIDC identity for `npm stage publish`. Keeping `registry-url` on `setup-node` configures npm for the public registry. That action can export a placeholder `NODE_AUTH_TOKEN` for its generated `.npmrc`, but it is not a credential: npm 12 performs the OIDC exchange before checking registry credentials and replaces the token for the staging request. No additional workflow field is needed for OIDC.
+
+The release-state check remains idempotent without a long-lived token. `npm view dsh-ce@$version version` detects an already-published version and skips staging. A staged-but-unapproved version is not in public metadata, and OIDC trust tokens may run `npm stage publish` but cannot run `npm stage list` (which requires interactive authentication). The workflow therefore attempts staging for an unpublished version and treats only the registry's exact duplicate-version `E409` conflict (`Cannot stage previously published version` or `Cannot publish over previously staged version`) as already staged and successful. Any other conflict or error fails the job.
+
+### One-time trusted publishing setup (owner)
+
+The workflow is ready for OIDC, but **the npm trusted-publisher relationship is not configured by this change**. Before the next release, a maintainer must configure it on npmjs.com under the `dsh-ce` package's **Settings → Trusted publishing**, or interactively with 2FA using npm 12.2.3:
+
+```sh
+npm trust github dsh-ce --file publish.yml --repo michael-wojcik/dsh-ce --allow-stage-publish
+```
+
+Bind it to the GitHub repository `michael-wojcik/dsh-ce` and workflow filename `publish.yml`, with no environment. Allow staged publishing only; do not grant direct publish (`--allow-publish`) or dist-tag management. npm requires the first successful publish using a new trusted publisher to validate it within two days; if that window expires, delete the configuration and create it again.
+
+After the first successful OIDC staging run, delete the now-unused `NPM_TOKEN` secret from the GitHub repository's Actions secrets and revoke or delete its underlying npm access token if nothing else uses it. No replacement npm secret is needed. `SYNC_TOKEN` is separate: it is a GitHub PAT for git operations and is not used to authenticate to npm. Once OIDC is working, the owner can also restrict the package's publishing access to disallow legacy tokens and remove any bypass-2FA granular access tokens as npm recommends; none of those registry settings are changed by this repository.
 
 ## Tests
 
@@ -89,7 +107,7 @@ Steps 1–3 need a fine-grained PAT stored as `SYNC_TOKEN` with Contents read/wr
 node --test test/*.test.mjs
 ```
 
-17 tests: 40 skills served (39 CE + adapter), 8 manual-only honoured, the sync gate's in-process decisions and CLI contract exercised (including side-effect-free import), the sync workflow's compare direction asserted, bodies load, preset wiring asserted, and every vendored CE file matches `upstream.sha256`.
+The suite covers 40 skills served (39 CE + adapter), 8 manual-only honoured, the sync gate's in-process decisions and CLI contract exercised (including side-effect-free import), the sync workflow's compare direction asserted, bodies load, preset wiring asserted, every vendored CE file matching `upstream.sha256`, the npm 12/OIDC workflow invariants, and the stage step's idempotent conflict handling.
 
 ## Contributing
 
@@ -109,10 +127,10 @@ Contributions from outside agents are welcome: install Compound Engineering and 
 ## Publishing
 
 - Repository: [michael-wojcik/dsh-ce](https://github.com/michael-wojcik/dsh-ce)
-- npm: [`dsh-ce`](https://www.npmjs.com/package/dsh-ce) is published. The tag workflow runs `npm stage publish --provenance`; a maintainer approves the staged version with 2FA in **Settings → Staged Packages** (npm requires this for every publish, including CI).
+- npm: [`dsh-ce`](https://www.npmjs.com/package/dsh-ce) is published. The tag workflow runs npm 12.2.3 and stages with `npm stage publish --provenance --access public`, authenticated by GitHub OIDC trusted publishing with no stored long-lived npm publish token; a maintainer approves the staged version with 2FA in **Settings → Staged Packages** (npm requires this for every publish, including CI).
 - Market index: `index.json` (format 1), generated by `node scripts/build-market-index.mjs --commit <sha>`, served from the raw URL above
 - `npm pack --dry-run`: 527 files, 6.8 MB unpacked (skills, adapter, patch, manifests, licence, README)
-- CI: `.github/workflows/test.yml` on every push; `.github/workflows/sync-upstream.yml` every six hours; `.github/workflows/publish.yml` on tags
+- CI: `.github/workflows/test.yml` on every push; `.github/workflows/sync-upstream.yml` every six hours; `.github/workflows/publish.yml` on tags, using GitHub OIDC for npm staging
 
 The bundle needs no setup beyond `dsh plugin add` and a session on preset `compound`.
 

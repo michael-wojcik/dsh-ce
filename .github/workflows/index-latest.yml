@@ -18,6 +18,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install npm 12
+        run: npm install -g npm@12.2.3
+      - run: npm --version
       - name: Point the index at the published version
         env:
           SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
