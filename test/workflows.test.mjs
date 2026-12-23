@@ -65,59 +65,54 @@ test('every workflow job that runs npm installs the exact npm 12 release first',
   assert.deepEqual([...workflowsUsingNpm].sort(), workflowFiles)
 })
 
-test('publish workflow authenticates only with OIDC and stages rather than publishing directly', () => {
-  const workflow = workflows.get('publish.yml')
-  assert.ok(workflow, 'publish.yml should exist')
-  assert.deepEqual(workflow.permissions, { contents: 'read', 'id-token': 'write' })
-  assert.ok(Object.hasOwn(workflow.on ?? {}, 'workflow_dispatch'))
+const publishWorkflow = workflows.get('publish.yml')
+const publishJob = Object.values(publishWorkflow.jobs)[0]
+const publishRaw = workflowText.get('publish.yml')
 
-  const workflowRaw = workflowText.get('publish.yml')
-  assert.doesNotMatch(workflowRaw, /\bNPM_TOKEN\b/)
-  assert.doesNotMatch(workflowRaw, /\bNODE_AUTH_TOKEN\b/)
-  assert.doesNotMatch(workflowRaw, /\bsecrets\./)
-  assert.doesNotMatch(workflowRaw, /\bnpm\s+stage\s+list\b/)
-  assert.doesNotMatch(workflowRaw, /\bnpm\s+publish\b/)
+test('publish workflow authenticates with OIDC, uses the npm environment, and publishes directly with provenance', () => {
+  assert.ok(publishWorkflow, 'publish.yml should exist')
+  assert.deepEqual(publishWorkflow.permissions, { contents: 'read', 'id-token': 'write' })
+  assert.ok(Object.hasOwn(publishWorkflow.on ?? {}, 'workflow_dispatch'))
 
-  const jobs = Object.values(workflow.jobs)
-  assert.equal(jobs.length, 1)
-  const steps = jobs[0].steps
+  assert.doesNotMatch(publishRaw, /\bNPM_TOKEN\b|\bNODE_AUTH_TOKEN\b|\bsecrets\./)
+  assert.doesNotMatch(publishRaw, /\bnpm\s+stage\b|Staged Packages|Report approval step/)
+  assert.ok(publishRaw.includes('npm publish --access public --provenance'))
+
+  assert.equal(Object.keys(publishWorkflow.jobs).length, 1)
+  assert.equal(publishJob.environment, 'npm')
+  assert.deepEqual(publishJob.concurrency, { group: 'publish-npm', 'cancel-in-progress': false, queue: 'max' })
+
+  const steps = publishJob.steps
   const setupNode = steps.find((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/setup-node@'))
   assert.ok(setupNode, 'publish workflow should configure Node')
   assert.equal(setupNode.with['node-version'], 22)
   assert.equal(setupNode.with['registry-url'], 'https://registry.npmjs.org')
 
-  const check = findStep(workflow, 'check')
-  assert.ok(check)
-  assert.match(check.run, /npm view "dsh-ce@\$version" version/)
-  assert.doesNotMatch(check.run, /stage list/)
+  const order = findStep(publishWorkflow, 'order')
+  assert.ok(order)
+  assert.match(order.run, /git ls-remote --tags --refs origin 'refs\/tags\/v\*'/)
+  assert.match(order.run, /sort -V/)
 
-  const stage = findStep(workflow, 'stage')
-  assert.ok(stage)
-  assert.equal(stage.if, "steps.check.outputs.state == 'new'")
-  assert.equal(stage.env, undefined)
-  assert.ok(stage.run.includes('npm --no-color stage publish --provenance --access public'))
-  assert.doesNotMatch(stage.run, /\bnpm\s+publish\b/)
-  assert.doesNotMatch(stage.run, /\bNPM_TOKEN\b|\bNODE_AUTH_TOKEN\b/)
+  const check = findStep(publishWorkflow, 'check')
+  assert.ok(check)
+  assert.equal(check.if, "steps.order.outputs.state == 'current'")
+  assert.match(check.run, /npm view "dsh-ce@\$\{version\}" version/)
+
+  const publish = findStep(publishWorkflow, 'publish')
+  assert.ok(publish)
+  assert.equal(publish.if, "steps.order.outputs.state == 'current' && steps.check.outputs.state == 'new'")
+  assert.equal(publish.env, undefined)
+  assert.ok(publish.run.includes('npm publish --access public --provenance'))
+  assert.doesNotMatch(publish.run, /\bNPM_TOKEN\b|\bNODE_AUTH_TOKEN\b|\bsecrets\./)
+
+  const report = findStep(publishWorkflow, 'report')
+  assert.ok(report)
+  assert.equal(report.if, 'always()')
 })
 
-const publishWorkflow = workflows.get('publish.yml')
-const stageRun = findStep(publishWorkflow, 'stage').run
-const reportRun = Object.values(publishWorkflow.jobs)[0].steps.find((step) => step.name === 'Report approval step').run
-const VERSION = '0.1.10'
-const STAGE_ID = '01234567-89ab-4cde-8f01-23456789abcd'
-// npm 12.2.3 success and conflict lines mirror real Publish run output: the
-// registry's body.error is printed verbatim, including its trailing period.
-const STAGED_STDOUT = [
-  `+ dsh-ce@${VERSION} (staged with id ${STAGE_ID})`,
-  `npm notice stage package dsh-ce@${VERSION} has been staged with tag latest`,
-].join('\n')
-const CONFLICT_URL = 'https://registry.npmjs.org/-/stage/package/dsh-ce'
-const CONFLICT_PHRASES = [
-  'Cannot stage previously published version',
-  'Cannot publish over previously staged version',
-]
-const NPM_ERROR_FOOTER = 'npm error A complete log of this run can be found in: /tmp/npm-debug.log'
-const FAKE_NPM = [
+const VERSION = '0.1.13'
+
+const SIMPLE_FAKE_NPM = [
   '#!/usr/bin/env bash',
   'printf \'%s\\n\' "$@" > "$FAKE_NPM_ARGS"',
   'if [ -n "${FAKE_NPM_STDOUT:-}" ]; then printf \'%s\\n\' "$FAKE_NPM_STDOUT"; fi',
@@ -126,18 +121,22 @@ const FAKE_NPM = [
   '',
 ].join('\n')
 
-function runStage({ exitCode = 0, stdout = '', stderr = '' } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-ce-stage-'))
+function runShell(script, { version = VERSION, fakeNpm = SIMPLE_FAKE_NPM, fakeGit, env = {} } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-ce-workflow-'))
   try {
     const binDir = join(dir, 'bin')
     const argsFile = join(dir, 'npm-args')
     const outputFile = join(dir, 'github-output')
     mkdirSync(binDir)
-    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'dsh-ce', version: VERSION }))
-    writeFileSync(join(binDir, 'npm'), FAKE_NPM)
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'dsh-ce', version }))
+    writeFileSync(join(binDir, 'npm'), fakeNpm)
     chmodSync(join(binDir, 'npm'), 0o755)
+    if (fakeGit) {
+      writeFileSync(join(binDir, 'git'), fakeGit)
+      chmodSync(join(binDir, 'git'), 0o755)
+    }
 
-    const result = spawnSync('bash', ['-c', stageRun], {
+    const result = spawnSync('bash', ['-c', script], {
       cwd: dir,
       encoding: 'utf8',
       env: {
@@ -146,9 +145,7 @@ function runStage({ exitCode = 0, stdout = '', stderr = '' } = {}) {
         RUNNER_TEMP: dir,
         GITHUB_OUTPUT: outputFile,
         FAKE_NPM_ARGS: argsFile,
-        FAKE_NPM_EXIT: String(exitCode),
-        FAKE_NPM_STDOUT: stdout,
-        FAKE_NPM_STDERR: stderr,
+        ...env,
       },
     })
     return {
@@ -156,125 +153,222 @@ function runStage({ exitCode = 0, stdout = '', stderr = '' } = {}) {
       stdout: result.stdout,
       stderr: result.stderr,
       output: existsSync(outputFile) ? readFileSync(outputFile, 'utf8') : '',
-      args: readFileSync(argsFile, 'utf8').trimEnd().split('\n'),
+      args: existsSync(argsFile) ? readFileSync(argsFile, 'utf8').trimEnd().split('\n') : [],
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 }
 
-function runReport({ checkState = '', stageState = '' } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-ce-report-'))
-  try {
-    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'dsh-ce', version: VERSION }))
-    const result = spawnSync('bash', ['-c', reportRun], {
-      cwd: dir,
-      encoding: 'utf8',
-      env: { ...process.env, CHECK_STATE: checkState, STAGE_STATE: stageState },
-    })
-    return { status: result.status, stdout: result.stdout, stderr: result.stderr }
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
+const FAKE_GIT = [
+  '#!/usr/bin/env bash',
+  'if [ -n "${FAKE_GIT_STDOUT:-}" ]; then printf \'%s\\n\' "$FAKE_GIT_STDOUT"; fi',
+  'if [ -n "${FAKE_GIT_STDERR:-}" ]; then printf \'%s\\n\' "$FAKE_GIT_STDERR" >&2; fi',
+  'exit "${FAKE_GIT_EXIT:-0}"',
+  '',
+].join('\n')
+
+const lsRemoteTags = (versions) =>
+  versions.map((version) => `${'a'.repeat(40)}\trefs/tags/v${version}`).join('\n')
+
+function runOrder(options) {
+  return runShell(findStep(publishWorkflow, 'order').run, {
+    ...options,
+    fakeGit: FAKE_GIT,
+    env: {
+      FAKE_GIT_STDOUT: lsRemoteTags(options.tags ?? []),
+      FAKE_GIT_EXIT: String(options.exitCode ?? 0),
+      FAKE_GIT_STDERR: options.stderr ?? '',
+    },
+  })
 }
 
-test('stage step invokes npm 12 staging with provenance and records a new staged release', () => {
-  const result = runStage({ stdout: STAGED_STDOUT })
+test('release order accepts only the newest stable tag and skips superseded tags', () => {
+  for (const { version, tags } of [
+    { version: '0.1.13', tags: ['0.1.12', '0.1.13'] },
+    { version: '0.10.0', tags: ['0.9.9', '0.10.0'] },
+  ]) {
+    const result = runOrder({ version, tags })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.output, 'state=current\n')
+    assert.doesNotMatch(result.stdout, /superseded/)
+  }
+
+  for (const { version, tags, newer } of [
+    { version: '0.1.13', tags: ['0.1.12', '0.1.13', '0.1.14'], newer: 'v0.1.14' },
+    { version: '0.9.9', tags: ['0.9.9', '0.10.0'], newer: 'v0.10.0' },
+  ]) {
+    const result = runOrder({ version, tags })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.output, 'state=superseded\n')
+    assert.ok(result.stdout.includes(`v${version} is superseded by ${newer}; skipping npm publication.`))
+  }
+})
+
+test('release order fails closed when tags cannot be listed, the version is untagged, or no release tag exists', () => {
+  const apiFailure = runOrder({ tags: ['0.1.13'], exitCode: 128, stderr: 'fatal: could not read from remote repository' })
+  assert.equal(apiFailure.status, 1)
+  assert.equal(apiFailure.output, '')
+  assert.match(apiFailure.stdout, /could not list release tags on origin; refusing to publish/)
+
+  const untagged = runOrder({ version: '0.1.14', tags: ['0.1.12', '0.1.13'] })
+  assert.equal(untagged.status, 1)
+  assert.equal(untagged.output, '')
+  assert.match(untagged.stdout, /package version 0\.1\.14 has no release tag v0\.1\.14 on origin; refusing to publish/)
+
+  const noTags = runOrder({ tags: [] })
+  assert.notEqual(noTags.status, 0)
+  assert.equal(noTags.output, '')
+})
+
+function runCheck(exitCode) {
+  return runShell(findStep(publishWorkflow, 'check').run, {
+    env: {
+      FAKE_NPM_EXIT: String(exitCode),
+      FAKE_NPM_STDOUT: exitCode === 0 ? VERSION : '',
+      FAKE_NPM_STDERR: exitCode === 0 ? '' : 'npm error code E404',
+    },
+  })
+}
+
+test('release-state check skips only a version npm already serves', () => {
+  const published = runCheck(0)
+  assert.equal(published.status, 0, published.stderr)
+  assert.equal(published.output, 'state=published\n')
+  assert.deepEqual(published.args, ['view', `dsh-ce@${VERSION}`, 'version'])
+
+  const absent = runCheck(1)
+  assert.equal(absent.status, 0, absent.stderr)
+  assert.equal(absent.output, 'state=new\n')
+  assert.deepEqual(absent.args, ['view', `dsh-ce@${VERSION}`, 'version'])
+})
+
+test('publish step invokes npm 12 direct publish with provenance and public access', () => {
+  const npmOutput = `+ dsh-ce@${VERSION}\nnpm notice Publishing to https://registry.npmjs.org with tag latest and public access`
+  const result = runShell(findStep(publishWorkflow, 'publish').run, {
+    env: { FAKE_NPM_STDOUT: npmOutput, FAKE_NPM_EXIT: '0' },
+  })
   assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(result.args, ['--no-color', 'stage', 'publish', '--provenance', '--access', 'public'])
-  assert.equal(result.output, 'state=staged\n')
-  for (const line of STAGED_STDOUT.split('\n')) {
+  assert.deepEqual(result.args, ['publish', '--access', 'public', '--provenance'])
+  for (const line of npmOutput.split('\n')) {
     assert.ok(result.stdout.includes(line), `npm output should be shown verbatim: ${line}`)
   }
-  assert.doesNotMatch(result.stdout, /already-exists/)
+  assert.doesNotMatch(result.stdout, /staged|approval/i)
 })
 
-test('stage step treats registry duplicate-version E409 lines, with or without a trailing period, as already-exists', () => {
-  for (const conflict of CONFLICT_PHRASES) {
-    for (const [variant, ending] of [
-      ['with trailing period', `"${VERSION}".`],
-      ['without trailing period', `"${VERSION}"`],
-    ]) {
-      const label = `${conflict} (${variant})`
-      const stderr = [
-        'npm error code E409',
-        `npm error 409 Conflict - POST ${CONFLICT_URL} - ${conflict} ${ending}`,
-        NPM_ERROR_FOOTER,
-      ].join('\n')
-      const result = runStage({ exitCode: 1, stderr })
-      assert.equal(result.status, 0, `${label}: ${result.stderr}`)
-      assert.equal(result.output, 'state=already-exists\n', label)
-      assert.ok(
-        result.stdout.includes(
-          `npm already records dsh-ce@${VERSION} as staged, published, or still processing; no new staging request was created.`,
-        ),
-        label,
-      )
-      assert.doesNotMatch(result.stdout, /awaiting approval|already-staged/i, label)
-      assert.ok(result.stdout.includes(`npm error 409 Conflict - POST ${CONFLICT_URL}`), label)
-    }
+test('publish step propagates npm failures and reports no success state', () => {
+  const result = runShell(findStep(publishWorkflow, 'publish').run, {
+    env: {
+      FAKE_NPM_EXIT: '7',
+      FAKE_NPM_STDERR: 'npm error code E403\nnpm error 403 Forbidden - PUT https://registry.npmjs.org/dsh-ce',
+    },
+  })
+  assert.equal(result.status, 7)
+  assert.equal(result.output, '')
+  assert.equal(result.stdout, '')
+  assert.match(result.stderr, /npm error code E403/)
+})
+
+const VERIFY_FAKE_NPM = [
+  '#!/usr/bin/env bash',
+  'if [ "$1" = "view" ] && [[ "$2" == dsh-ce@* ]] && [ "$3" = "version" ]; then',
+  '  printf \'%s\\n\' "${FAKE_NPM_VERSION:-}"',
+  '  exit "${FAKE_NPM_VERSION_EXIT:-0}"',
+  'fi',
+  'if [ "$1" = "view" ] && [ "$2" = "dsh-ce" ] && [ "$3" = "dist-tags.latest" ]; then',
+  '  printf \'%s\\n\' "${FAKE_NPM_LATEST:-}"',
+  '  exit "${FAKE_NPM_LATEST_EXIT:-0}"',
+  'fi',
+  'echo "unexpected npm invocation: $*" >&2',
+  'exit 99',
+  '',
+].join('\n')
+
+function runVerify({ version = VERSION, versionExit = 0, latest = VERSION, latestExit = 0 } = {}) {
+  return runShell(findStep(publishWorkflow, 'verify').run, {
+    fakeNpm: VERIFY_FAKE_NPM,
+    env: {
+      FAKE_NPM_VERSION: version,
+      FAKE_NPM_VERSION_EXIT: String(versionExit),
+      FAKE_NPM_LATEST: latest,
+      FAKE_NPM_LATEST_EXIT: String(latestExit),
+    },
+  })
+}
+
+test('verification confirms both the exact published version and npm latest', () => {
+  const result = runVerify()
+  assert.equal(result.status, 0, result.stderr)
+  assert.ok(result.stdout.includes(`Verified dsh-ce@${VERSION} on npm with provenance.`))
+})
+
+test('verification fails when the version is missing or mismatched, latest points elsewhere, or npm cannot be read', () => {
+  for (const [label, options, pattern] of [
+    ['version lookup error', { versionExit: 1 }, /^$/],
+    ['version mismatch', { version: '0.1.12' }, /expected npm to serve dsh-ce@0\.1\.13, but it returned '0\.1\.12'/],
+    ['latest lookup error', { latestExit: 1 }, /^$/],
+    ['latest mismatch', { latest: '0.1.12' }, /published dsh-ce@0\.1\.13, but npm's latest tag is '0\.1\.12'/],
+  ]) {
+    const result = runVerify(options)
+    assert.notEqual(result.status, 0, label + ' should fail')
+    assert.match(result.stdout + result.stderr, pattern, label)
+    assert.doesNotMatch(result.stdout, /Verified/, label)
   }
 })
 
-test('stage step fails closed on authentication, network, and malformed or unrelated staging errors', () => {
-  const conflictLine = ({
-    prefix = 'npm error',
-    status = '409 Conflict',
-    verb = 'POST',
-    url = CONFLICT_URL,
-    phrase = CONFLICT_PHRASES[0],
-    ending = `"${VERSION}".`,
-  } = {}) => `${prefix} ${status} - ${verb} ${url} - ${phrase} ${ending}`
-  const withCode = (...lines) => ['npm error code E409', ...lines, NPM_ERROR_FOOTER].join('\n')
-  const cases = [
-    ['unauthorized', 7, '', ['npm error code E401', 'npm error 401 Unauthorized - GET https://registry.npmjs.org/-/whoami'].join('\n')],
-    ['server error', 1, '', ['npm error code E500', 'npm error 500 Internal Server Error - POST ' + CONFLICT_URL].join('\n')],
-    ['registry unreachable', 1, '', 'npm error code EAI_AGAIN\nnpm error network request failed'],
-    ['not found E404', 1, '', ['npm error code E404', `npm error 404 Not Found - POST ${CONFLICT_URL}`].join('\n')],
-    ['E404 carrying duplicate wording', 1, '', ['npm error code E404', conflictLine({ status: '404 Not Found' })].join('\n')],
-    ['different package', 1, '', withCode(conflictLine({ url: 'https://registry.npmjs.org/-/stage/package/other-package' }))],
-    ['different registry host', 1, '', withCode(conflictLine({ url: 'https://registry.example.com/-/stage/package/dsh-ce' }))],
-    ['different endpoint method', 1, '', withCode(conflictLine({ verb: 'PUT' }))],
-    ['direct publish endpoint', 1, '', withCode(conflictLine({ verb: 'PUT', url: 'https://registry.npmjs.org/dsh-ce', phrase: 'Cannot publish over previously published version' }))],
-    ['different version with trailing period', 1, '', withCode(conflictLine({ ending: '"0.1.9".' }))],
-    ['version with a prefix match only', 1, '', withCode(conflictLine({ ending: `"${VERSION}.1".` }))],
-    ['trailing junk after the period', 1, '', withCode(conflictLine({ ending: `"${VERSION}". extra` }))],
-    ['two trailing periods', 1, '', withCode(conflictLine({ ending: `"${VERSION}"..` }))],
-    ['trailing whitespace after the period', 1, '', withCode(conflictLine({ ending: `"${VERSION}". ` }))],
-    ['trailing junk instead of a period', 1, '', withCode(conflictLine({ ending: `"${VERSION}" extra` }))],
-    ['unrecognized E409 message', 1, '', withCode(conflictLine({ phrase: 'Version already exists' }))],
-    ['near-miss conflict phrase', 1, '', withCode(conflictLine({ phrase: 'Cannot publish over a previously staged version' }))],
-    ['conflict line with a non-error prefix', 1, '', withCode(conflictLine({ prefix: 'npm warn' }))],
-    ['conflict line without npm error prefix', 1, '', withCode(`409 Conflict - POST ${CONFLICT_URL} - ${CONFLICT_PHRASES[0]} "${VERSION}".`)],
-    ['conflict message without npm error code', 1, '', conflictLine()],
-    ['conflict line with a different npm error code', 1, '', ['npm error code E500', conflictLine(), NPM_ERROR_FOOTER].join('\n')],
-    ['error code without registry conflict line', 1, '', 'npm error code E409\nnpm error something else went wrong'],
-  ]
+const reportRun = findStep(publishWorkflow, 'report').run
 
-  for (const [name, exitCode, stdout, stderr] of cases) {
-    const result = runStage({ exitCode, stdout, stderr })
-    assert.equal(result.status, exitCode, `${name}: should propagate npm exit status`)
-    assert.equal(result.output, '', `${name}: must not record staged or already-exists state`)
+function runReport({ orderState = '', checkState = '', publishOutcome = '', verifyOutcome = '' } = {}) {
+  return runShell(reportRun, {
+    env: {
+      ORDER_STATE: orderState,
+      CHECK_STATE: checkState,
+      PUBLISH_OUTCOME: publishOutcome,
+      VERIFY_OUTCOME: verifyOutcome,
+    },
+  })
+}
+
+test('report step announces a direct publish, skips already published versions, and reports superseded tags without asking for approval', () => {
+  const publishedNow = runReport({ orderState: 'current', checkState: 'new', publishOutcome: 'success', verifyOutcome: 'success' })
+  assert.equal(publishedNow.status, 0, publishedNow.stderr)
+  assert.ok(publishedNow.stdout.includes(`Published dsh-ce@${VERSION} directly to npm with trusted publishing and provenance.`))
+  assert.doesNotMatch(publishedNow.stdout, /approval|staged|2FA/i)
+
+  const already = runReport({ orderState: 'current', checkState: 'published' })
+  assert.equal(already.status, 0, already.stderr)
+  assert.ok(already.stdout.includes(`dsh-ce@${VERSION} is already published; nothing to publish.`))
+  assert.doesNotMatch(already.stdout, /approval|staged|2FA/i)
+
+  const superseded = runReport({ orderState: 'superseded' })
+  assert.equal(superseded.status, 0, superseded.stderr)
+  assert.ok(superseded.stdout.includes(`v${VERSION} is superseded by a newer release; nothing was published.`))
+  assert.doesNotMatch(superseded.stdout, /approval|staged|2FA/i)
+})
+
+test('report step fails closed on an impossible or incomplete release outcome', () => {
+  for (const states of [
+    {},
+    { orderState: 'current', checkState: 'new' },
+    { orderState: 'current', checkState: 'new', publishOutcome: 'failure', verifyOutcome: 'skipped' },
+    { orderState: 'current', checkState: 'new', publishOutcome: 'success', verifyOutcome: 'failure' },
+    { orderState: 'current', checkState: 'published', publishOutcome: 'success', verifyOutcome: 'success' },
+    { orderState: 'superseded', checkState: 'new', publishOutcome: 'success', verifyOutcome: 'success' },
+  ]) {
+    const result = runReport(states)
+    assert.notEqual(result.status, 0, JSON.stringify(states) + ' should fail')
+    assert.match(result.stdout, /unexpected release outcome/)
+    assert.doesNotMatch(result.stdout, /Published dsh-ce|already published|nothing was published/)
   }
 })
 
-test('report step keeps approval wording for staged releases and neutral wording for already-exists', () => {
-  const staged = runReport({ checkState: 'new', stageState: 'staged' })
-  assert.equal(staged.status, 0, staged.stderr)
-  assert.ok(staged.stdout.includes(`Staged dsh-ce@${VERSION}. A maintainer approves it with 2FA in npm Settings -> Staged Packages.`))
-
-  const existing = runReport({ checkState: 'new', stageState: 'already-exists' })
-  assert.equal(existing.status, 0, existing.stderr)
-  assert.ok(
-    existing.stdout.includes(
-      `npm already records dsh-ce@${VERSION} as staged, published, or still processing. Check npm Settings -> Staged Packages or npm view dsh-ce@${VERSION}.`,
-    ),
-  )
-  assert.doesNotMatch(existing.stdout, /awaiting approval|already-staged/i)
-
-  const published = runReport({ checkState: 'published', stageState: '' })
-  assert.equal(published.status, 0, published.stderr)
-  assert.ok(published.stdout.includes(`dsh-ce@${VERSION} is already published; nothing to stage.`))
+test('README documents automatic direct trusted publishing and the one-time owner configuration', () => {
+  const readme = readFileSync(join(root, 'README.md'), 'utf8')
+  assert.match(readme, /npm publish --access public --provenance/)
+  assert.match(readme, /npm trust github dsh-ce --file publish\.yml --repo michael-wojcik\/dsh-ce --env npm --allow-publish/)
+  assert.match(readme, /environment `npm`/)
+  assert.match(readme, /no stored npm token/i)
+  assert.doesNotMatch(readme, /except for npm's 2FA approval|npm staging and approval|approves it with 2FA|requires this for every publish|stages with `npm stage publish|use GitHub OIDC for npm staging/i)
 })
 
 test('package dependency installs need no npm 12 allowlist', () => {

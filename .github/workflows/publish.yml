@@ -12,6 +12,17 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # Must match the environment in npm's trusted-publisher configuration.
+    # OIDC issues a short-lived publishing credential to this job; no npm token
+    # is stored in GitHub.
+    environment: npm
+    # Keep releases in order when two tags are created close together. A
+    # running publish is never cancelled, and pending publishes queue instead
+    # of replacing one another.
+    concurrency:
+      group: publish-npm
+      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,73 +34,89 @@ jobs:
       - run: npm --version
       - run: npm ci
       - run: npm test
-      - name: Check release state
-        id: check
+      - name: Check release order
+        id: order
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
-          if npm view "dsh-ce@$version" version >/dev/null 2>&1; then
+
+          if ! tags=$(git ls-remote --tags --refs origin 'refs/tags/v*'); then
+            echo "::error::could not list release tags on origin; refusing to publish"
+            exit 1
+          fi
+          printf '%s\n' "$tags" | awk '{print $2}' | grep -E '^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's#^refs/tags/##' | sort -V > "$RUNNER_TEMP/release-tags"
+
+          if ! grep -Fxq "v${version}" "$RUNNER_TEMP/release-tags"; then
+            echo "::error::package version ${version} has no release tag v${version} on origin; refusing to publish"
+            exit 1
+          fi
+
+          newest=$(tail -n 1 "$RUNNER_TEMP/release-tags")
+          if [ "$newest" != "v${version}" ]; then
+            echo "state=superseded" >> "$GITHUB_OUTPUT"
+            echo "::notice::v${version} is superseded by ${newest}; skipping npm publication."
+            exit 0
+          fi
+          echo "state=current" >> "$GITHUB_OUTPUT"
+      - name: Check whether this version is already published
+        id: check
+        if: steps.order.outputs.state == 'current'
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          if npm view "dsh-ce@${version}" version >/dev/null 2>&1; then
             echo "state=published" >> "$GITHUB_OUTPUT"
           else
             echo "state=new" >> "$GITHUB_OUTPUT"
           fi
-      - name: Stage the release for maintainer approval
-        id: stage
-        if: steps.check.outputs.state == 'new'
+      - name: Publish to npm with trusted publishing
+        id: publish
+        if: steps.order.outputs.state == 'current' && steps.check.outputs.state == 'new'
+        run: |
+          set -euo pipefail
+          # npm exchanges this job's GitHub OIDC identity for a short-lived
+          # credential. The trusted publisher must allow direct publish.
+          npm publish --access public --provenance
+      - name: Verify the published release
+        id: verify
+        if: steps.order.outputs.state == 'current' && steps.check.outputs.state == 'new'
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
-          log="$RUNNER_TEMP/npm-stage.log"
-
-          # OIDC authenticates npm stage publish. An OIDC trust token cannot list
-          # staged versions, so make reruns idempotent with the registry's
-          # duplicate-version conflict instead of a long-lived npm token.
-          set +e
-          npm --no-color stage publish --provenance --access public >"$log" 2>&1
-          status=$?
-          set -e
-          cat "$log"
-
-          if [ "$status" -eq 0 ]; then
-            echo "state=staged" >> "$GITHUB_OUTPUT"
-            exit 0
+          published=$(npm view "dsh-ce@${version}" version)
+          latest=$(npm view dsh-ce dist-tags.latest)
+          if [ "$published" != "$version" ]; then
+            echo "::error::expected npm to serve dsh-ce@${version}, but it returned '${published}'"
+            exit 1
           fi
-
-          # npm-registry-fetch prints the registry's error text verbatim. Real
-          # duplicate-version conflicts end with a period; accept the exact
-          # full line with or without one, and nothing looser.
-          is_duplicate_conflict() {
-            local phrase suffix
-            for phrase in \
-              'Cannot stage previously published version' \
-              'Cannot publish over previously staged version'; do
-              for suffix in '' '.'; do
-                if grep -Fxq "npm error 409 Conflict - POST https://registry.npmjs.org/-/stage/package/dsh-ce - ${phrase} \"${version}\"${suffix}" "$log"; then
-                  return 0
-                fi
-              done
-            done
-            return 1
-          }
-
-          if grep -Fxq 'npm error code E409' "$log" && is_duplicate_conflict; then
-            echo "state=already-exists" >> "$GITHUB_OUTPUT"
-            echo "::notice::npm already records dsh-ce@${version} as staged, published, or still processing; no new staging request was created. Check npm Settings -> Staged Packages or npm view dsh-ce@${version}."
-            exit 0
+          if [ "$latest" != "$version" ]; then
+            echo "::error::published dsh-ce@${version}, but npm's latest tag is '${latest}'"
+            exit 1
           fi
-
-          exit "$status"
-      - name: Report approval step
+          echo "Verified dsh-ce@${version} on npm with provenance."
+      - name: Report release result
+        id: report
+        if: always()
         env:
+          ORDER_STATE: ${{ steps.order.outputs.state }}
           CHECK_STATE: ${{ steps.check.outputs.state }}
-          STAGE_STATE: ${{ steps.stage.outputs.state }}
+          PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
         run: |
           version=$(node -p "require('./package.json').version")
-          echo "Release state: $CHECK_STATE"
-          if [ "$STAGE_STATE" = "staged" ]; then
-            echo "::notice::Staged dsh-ce@${version}. A maintainer approves it with 2FA in npm Settings -> Staged Packages."
-          elif [ "$STAGE_STATE" = "already-exists" ]; then
-            echo "::notice::npm already records dsh-ce@${version} as staged, published, or still processing. Check npm Settings -> Staged Packages or npm view dsh-ce@${version}."
-          elif [ "$CHECK_STATE" = "published" ]; then
-            echo "dsh-ce@${version} is already published; nothing to stage."
-          fi
+          echo "Release state: ${CHECK_STATE:-not-checked}"
+          case "${ORDER_STATE}:${CHECK_STATE}:${PUBLISH_OUTCOME}:${VERIFY_OUTCOME}" in
+            superseded:::)
+              echo "::notice::v${version} is superseded by a newer release; nothing was published."
+              ;;
+            current:published::)
+              echo "::notice::dsh-ce@${version} is already published; nothing to publish."
+              ;;
+            current:new:success:success)
+              echo "::notice::Published dsh-ce@${version} directly to npm with trusted publishing and provenance."
+              ;;
+            *)
+              echo "::error::unexpected release outcome (order=${ORDER_STATE:-}, check=${CHECK_STATE:-}, publish=${PUBLISH_OUTCOME:-}, verify=${VERIFY_OUTCOME:-})"
+              exit 1
+              ;;
+          esac
