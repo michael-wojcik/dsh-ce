@@ -61,25 +61,34 @@ test('every workflow job that runs npm installs the exact npm 12 release first',
     }
   }
 
-  assert.equal(npmJobs, 5, 'expected every current workflow to have a job that runs npm')
+  assert.equal(npmJobs, 6, 'expected every current workflow to have a job that runs npm')
   assert.deepEqual([...workflowsUsingNpm].sort(), workflowFiles)
 })
 
 const publishWorkflow = workflows.get('publish.yml')
-const publishJob = Object.values(publishWorkflow.jobs)[0]
+const testJob = publishWorkflow.jobs.test
+const publishJob = publishWorkflow.jobs.publish
 const publishRaw = workflowText.get('publish.yml')
 
-test('publish workflow authenticates with OIDC, uses the npm environment, and publishes directly with provenance', () => {
+test('publish workflow isolates OIDC publishing from tests and publishes directly with provenance', () => {
   assert.ok(publishWorkflow, 'publish.yml should exist')
-  assert.deepEqual(publishWorkflow.permissions, { contents: 'read', 'id-token': 'write' })
+  // Only the publish job may mint an OIDC token. In particular, dependency
+  // install and tests must not inherit a publish-capable identity.
+  assert.deepEqual(publishWorkflow.permissions, { contents: 'read' })
+  assert.equal(testJob.permissions, undefined)
+  assert.equal(testJob.environment, undefined)
+  assert.ok(testJob.steps.some((step) => step.run === 'npm ci'))
+  assert.ok(testJob.steps.some((step) => step.run === 'npm test'))
   assert.ok(Object.hasOwn(publishWorkflow.on ?? {}, 'workflow_dispatch'))
 
   assert.doesNotMatch(publishRaw, /\bNPM_TOKEN\b|\bNODE_AUTH_TOKEN\b|\bsecrets\./)
   assert.doesNotMatch(publishRaw, /\bnpm\s+stage\b|Staged Packages|Report approval step/)
   assert.ok(publishRaw.includes('npm publish --access public --provenance'))
 
-  assert.equal(Object.keys(publishWorkflow.jobs).length, 1)
+  assert.deepEqual(Object.keys(publishWorkflow.jobs), ['test', 'publish'])
+  assert.equal(publishJob.needs, 'test')
   assert.equal(publishJob.environment, 'npm')
+  assert.deepEqual(publishJob.permissions, { contents: 'read', 'id-token': 'write' })
   assert.deepEqual(publishJob.concurrency, { group: 'publish-npm', 'cancel-in-progress': false, queue: 'max' })
 
   const steps = publishJob.steps
@@ -299,7 +308,7 @@ function runVerify({ version = VERSION, versionExit = 0, latest = VERSION, lates
 test('verification confirms both the exact published version and npm latest', () => {
   const result = runVerify()
   assert.equal(result.status, 0, result.stderr)
-  assert.ok(result.stdout.includes(`Verified dsh-ce@${VERSION} on npm with provenance.`))
+  assert.ok(result.stdout.includes(`Verified dsh-ce@${VERSION} is on npm and tagged latest.`))
 })
 
 test('verification fails when the version is missing or mismatched, latest points elsewhere, or npm cannot be read', () => {
@@ -329,15 +338,15 @@ function runReport({ orderState = '', checkState = '', publishOutcome = '', veri
   })
 }
 
-test('report step announces a direct publish, skips already published versions, and reports superseded tags without asking for approval', () => {
+test('report step announces a verified direct publish, verified already-published rerun, and superseded tags without asking for approval', () => {
   const publishedNow = runReport({ orderState: 'current', checkState: 'new', publishOutcome: 'success', verifyOutcome: 'success' })
   assert.equal(publishedNow.status, 0, publishedNow.stderr)
-  assert.ok(publishedNow.stdout.includes(`Published dsh-ce@${VERSION} directly to npm with trusted publishing and provenance.`))
+  assert.ok(publishedNow.stdout.includes(`Published dsh-ce@${VERSION} directly to npm with trusted publishing; npm publish was asked to attach provenance.`))
   assert.doesNotMatch(publishedNow.stdout, /approval|staged|2FA/i)
 
-  const already = runReport({ orderState: 'current', checkState: 'published' })
+  const already = runReport({ orderState: 'current', checkState: 'published', verifyOutcome: 'success' })
   assert.equal(already.status, 0, already.stderr)
-  assert.ok(already.stdout.includes(`dsh-ce@${VERSION} is already published; nothing to publish.`))
+  assert.ok(already.stdout.includes(`dsh-ce@${VERSION} is already published; the version and latest tag were verified.`))
   assert.doesNotMatch(already.stdout, /approval|staged|2FA/i)
 
   const superseded = runReport({ orderState: 'superseded' })
@@ -352,6 +361,8 @@ test('report step fails closed on an impossible or incomplete release outcome', 
     { orderState: 'current', checkState: 'new' },
     { orderState: 'current', checkState: 'new', publishOutcome: 'failure', verifyOutcome: 'skipped' },
     { orderState: 'current', checkState: 'new', publishOutcome: 'success', verifyOutcome: 'failure' },
+    { orderState: 'current', checkState: 'published' },
+    { orderState: 'current', checkState: 'published', verifyOutcome: 'failure' },
     { orderState: 'current', checkState: 'published', publishOutcome: 'success', verifyOutcome: 'success' },
     { orderState: 'superseded', checkState: 'new', publishOutcome: 'success', verifyOutcome: 'success' },
   ]) {

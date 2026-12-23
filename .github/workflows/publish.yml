@@ -5,17 +5,35 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+# The workflow default is read-only. Only the publish job below receives an
+# OIDC identity, and tests run in a separate job that cannot mint one.
 permissions:
   contents: read
-  id-token: write
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install npm 12
+        run: npm install -g npm@12.2.3
+      - run: npm --version
+      - run: npm ci
+      - run: npm test
+
   publish:
+    needs: test
     runs-on: ubuntu-latest
     # Must match the environment in npm's trusted-publisher configuration.
     # OIDC issues a short-lived publishing credential to this job; no npm token
     # is stored in GitHub.
     environment: npm
+    permissions:
+      contents: read
+      id-token: write
     # Keep releases in order when two tags are created close together. A
     # running publish is never cancelled, and pending publishes queue instead
     # of replacing one another.
@@ -32,8 +50,6 @@ jobs:
       - name: Install npm 12
         run: npm install -g npm@12.2.3
       - run: npm --version
-      - run: npm ci
-      - run: npm test
       - name: Check release order
         id: order
         run: |
@@ -79,7 +95,9 @@ jobs:
           npm publish --access public --provenance
       - name: Verify the published release
         id: verify
-        if: steps.order.outputs.state == 'current' && steps.check.outputs.state == 'new'
+        # Also verify reruns of a published release, so a missing or moved
+        # latest tag cannot turn an invalid release green.
+        if: steps.order.outputs.state == 'current' && (steps.check.outputs.state == 'new' || steps.check.outputs.state == 'published')
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
@@ -93,7 +111,7 @@ jobs:
             echo "::error::published dsh-ce@${version}, but npm's latest tag is '${latest}'"
             exit 1
           fi
-          echo "Verified dsh-ce@${version} on npm with provenance."
+          echo "Verified dsh-ce@${version} is on npm and tagged latest."
       - name: Report release result
         id: report
         if: always()
@@ -109,11 +127,11 @@ jobs:
             superseded:::)
               echo "::notice::v${version} is superseded by a newer release; nothing was published."
               ;;
-            current:published::)
-              echo "::notice::dsh-ce@${version} is already published; nothing to publish."
+            current:published::success)
+              echo "::notice::dsh-ce@${version} is already published; the version and latest tag were verified."
               ;;
             current:new:success:success)
-              echo "::notice::Published dsh-ce@${version} directly to npm with trusted publishing and provenance."
+              echo "::notice::Published dsh-ce@${version} directly to npm with trusted publishing; npm publish was asked to attach provenance."
               ;;
             *)
               echo "::error::unexpected release outcome (order=${ORDER_STATE:-}, check=${CHECK_STATE:-}, publish=${PUBLISH_OUTCOME:-}, verify=${VERIFY_OUTCOME:-})"
