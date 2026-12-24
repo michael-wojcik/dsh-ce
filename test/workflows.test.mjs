@@ -114,6 +114,13 @@ test('publish workflow isolates OIDC publishing from tests and publishes directl
   assert.ok(publish.run.includes('npm publish --access public --provenance'))
   assert.doesNotMatch(publish.run, /\bNPM_TOKEN\b|\bNODE_AUTH_TOKEN\b|\bsecrets\./)
 
+  const verify = findStep(publishWorkflow, 'verify')
+  assert.ok(verify)
+  assert.equal(verify['timeout-minutes'], 12)
+  assert.equal(verify.env.VERIFY_TIMEOUT_SECONDS, '600')
+  assert.equal(verify.env.VERIFY_INTERVAL_SECONDS, '10')
+  assert.equal(verify.env.VERIFY_LOOKUP_TIMEOUT_SECONDS, '20')
+
   const report = findStep(publishWorkflow, 'report')
   assert.ok(report)
   assert.equal(report.if, 'always()')
@@ -230,26 +237,41 @@ test('release order fails closed when tags cannot be listed, the version is unta
   assert.equal(noTags.output, '')
 })
 
-function runCheck(exitCode) {
+function runCheck({ exitCode = 0, stdout = exitCode === 0 ? VERSION : '', stderr = exitCode === 0 ? '' : 'npm error code E404' } = {}) {
   return runShell(findStep(publishWorkflow, 'check').run, {
     env: {
       FAKE_NPM_EXIT: String(exitCode),
-      FAKE_NPM_STDOUT: exitCode === 0 ? VERSION : '',
-      FAKE_NPM_STDERR: exitCode === 0 ? '' : 'npm error code E404',
+      FAKE_NPM_STDOUT: stdout,
+      FAKE_NPM_STDERR: stderr,
     },
   })
 }
 
 test('release-state check skips only a version npm already serves', () => {
-  const published = runCheck(0)
+  const published = runCheck({ exitCode: 0 })
   assert.equal(published.status, 0, published.stderr)
   assert.equal(published.output, 'state=published\n')
   assert.deepEqual(published.args, ['view', `dsh-ce@${VERSION}`, 'version'])
 
-  const absent = runCheck(1)
+  const absent = runCheck({
+    exitCode: 1,
+    stderr: 'npm error code E404\nnpm error 404 No match found for version 0.1.13',
+  })
   assert.equal(absent.status, 0, absent.stderr)
   assert.equal(absent.output, 'state=new\n')
   assert.deepEqual(absent.args, ['view', `dsh-ce@${VERSION}`, 'version'])
+})
+
+test('release-state check fails closed on lookup failures other than an explicit missing version', () => {
+  for (const [label, options] of [
+    ['authentication failure', { exitCode: 1, stderr: 'npm error code E401\nnpm error 401 Unauthorized' }],
+    ['registry outage', { exitCode: 1, stderr: 'npm error code E503\nnpm error 503 Service Unavailable' }],
+    ['unexpected successful response', { exitCode: 0, stdout: '0.1.12' }],
+  ]) {
+    const result = runCheck(options)
+    assert.notEqual(result.status, 0, label + ' should fail closed')
+    assert.equal(result.output, '', label + ' must not classify the version for publication')
+  }
 })
 
 test('publish step invokes npm 12 direct publish with provenance and public access', () => {
@@ -258,6 +280,7 @@ test('publish step invokes npm 12 direct publish with provenance and public acce
     env: { FAKE_NPM_STDOUT: npmOutput, FAKE_NPM_EXIT: '0' },
   })
   assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.output, 'mode=published\n')
   assert.deepEqual(result.args, ['publish', '--access', 'public', '--provenance'])
   for (const line of npmOutput.split('\n')) {
     assert.ok(result.stdout.includes(line), `npm output should be shown verbatim: ${line}`)
@@ -278,6 +301,31 @@ test('publish step propagates npm failures and reports no success state', () => 
   assert.match(result.stderr, /npm error code E403/)
 })
 
+test('a duplicate publish rejection is recoverable only by verifying what npm actually serves', () => {
+  const result = runShell(findStep(publishWorkflow, 'publish').run, {
+    env: {
+      FAKE_NPM_EXIT: '1',
+      FAKE_NPM_STDERR: [
+        'npm error code E403',
+        'npm error 403 403 Forbidden - PUT https://registry.npmjs.org/dsh-ce',
+        `npm error 403 You cannot publish over the previously published versions: ${VERSION}.`,
+      ].join('\n'),
+    },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.output, 'mode=already-accepted\n')
+  assert.match(result.stdout, /npm rejected this publish as a duplicate/)
+  assert.match(result.stderr, /cannot publish over the previously published versions/)
+  assert.doesNotMatch(result.stdout, /Verified|Published dsh-ce@/)
+
+  // The following verify step still has to see both registry values; a
+  // duplicate rejection alone never counts as a successful release.
+  const notYet = runVerify({ versionExit: 1 })
+  assert.notEqual(notYet.status, 0)
+  const verified = runVerify()
+  assert.equal(verified.status, 0, verified.stderr)
+})
+
 const VERIFY_FAKE_NPM = [
   '#!/usr/bin/env bash',
   'if [ "$1" = "view" ] && [[ "$2" == dsh-ce@* ]] && [ "$3" = "version" ]; then',
@@ -293,14 +341,52 @@ const VERIFY_FAKE_NPM = [
   '',
 ].join('\n')
 
-function runVerify({ version = VERSION, versionExit = 0, latest = VERSION, latestExit = 0 } = {}) {
+const PROCESSING_VERIFY_FAKE_NPM = [
+  '#!/usr/bin/env bash',
+  'counter="${FAKE_NPM_ARGS}.verify-counter"',
+  'calls=$(cat "$counter" 2>/dev/null || printf 0)',
+  'calls=$((calls + 1))',
+  'printf \'%s\\n\' "$calls" > "$counter"',
+  'if [ "$calls" -le "${FAKE_NPM_NOT_READY_CALLS:-2}" ]; then',
+  '  echo "npm error code E404" >&2',
+  '  echo "npm error 404 No match found for version ${VERSION}" >&2',
+  '  exit 1',
+  'fi',
+  'if [ "$1" = "view" ] && [[ "$2" == dsh-ce@* ]] && [ "$3" = "version" ]; then',
+  `  printf '%s\\n' '${VERSION}'`,
+  '  exit 0',
+  'fi',
+  'if [ "$1" = "view" ] && [ "$2" = "dsh-ce" ] && [ "$3" = "dist-tags.latest" ]; then',
+  `  printf '%s\\n' '${VERSION}'`,
+  '  exit 0',
+  'fi',
+  'echo "unexpected npm invocation: $*" >&2',
+  'exit 99',
+  '',
+].join('\n')
+
+function runVerify({
+  version = VERSION,
+  versionExit = 0,
+  latest = VERSION,
+  latestExit = 0,
+  timeout = '0',
+  interval = '0',
+  lookupTimeoutSeconds = '20',
+  fakeNpm = VERIFY_FAKE_NPM,
+  extraEnv = {},
+} = {}) {
   return runShell(findStep(publishWorkflow, 'verify').run, {
-    fakeNpm: VERIFY_FAKE_NPM,
+    fakeNpm,
     env: {
       FAKE_NPM_VERSION: version,
       FAKE_NPM_VERSION_EXIT: String(versionExit),
       FAKE_NPM_LATEST: latest,
       FAKE_NPM_LATEST_EXIT: String(latestExit),
+      VERIFY_TIMEOUT_SECONDS: timeout,
+      VERIFY_INTERVAL_SECONDS: interval,
+      VERIFY_LOOKUP_TIMEOUT_SECONDS: lookupTimeoutSeconds,
+      ...extraEnv,
     },
   })
 }
@@ -311,11 +397,41 @@ test('verification confirms both the exact published version and npm latest', ()
   assert.ok(result.stdout.includes(`Verified dsh-ce@${VERSION} is on npm and tagged latest.`))
 })
 
+test('verification waits for npm to finish processing a newly accepted publish', () => {
+  const result = runVerify({
+    fakeNpm: PROCESSING_VERIFY_FAKE_NPM,
+    timeout: '5',
+    extraEnv: { FAKE_NPM_NOT_READY_CALLS: '2' },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /Waiting for npm to expose dsh-ce@0\.1\.13 and move latest to it \(attempt 1; polling for up to 5s\)/)
+  assert.ok(result.stdout.includes(`Verified dsh-ce@${VERSION} is on npm and tagged latest.`))
+  assert.doesNotMatch(result.stdout, /attempt 2;/)
+})
+
+test('verification kills hung lookups at the OS timeout and stops starting attempts after its deadline', () => {
+  const hangingNpm = ['#!/usr/bin/env bash', 'sleep 30', 'exit 0', ''].join('\n')
+  const started = Date.now()
+  const result = runVerify({
+    fakeNpm: hangingNpm,
+    timeout: '1',
+    interval: '0',
+    lookupTimeoutSeconds: '1',
+  })
+  const elapsed = Date.now() - started
+  assert.notEqual(result.status, 0)
+  assert.match(result.stdout + result.stderr, /could not read dsh-ce@0\.1\.13 from npm after 1s of polling/)
+  assert.match(result.stdout + result.stderr, /could not read npm's latest tag after 1s of polling/)
+  assert.doesNotMatch(result.stdout, /attempt /)
+  assert.ok(elapsed >= 1500, `both lookups should have reached the timeout (elapsed ${elapsed}ms)`)
+  assert.ok(elapsed < 5000, `hung lookups should be killed promptly (elapsed ${elapsed}ms)`)
+})
+
 test('verification fails when the version is missing or mismatched, latest points elsewhere, or npm cannot be read', () => {
   for (const [label, options, pattern] of [
-    ['version lookup error', { versionExit: 1 }, /^$/],
+    ['version lookup error', { versionExit: 1 }, /could not read dsh-ce@0\.1\.13 from npm after 0s of polling/],
     ['version mismatch', { version: '0.1.12' }, /expected npm to serve dsh-ce@0\.1\.13, but it returned '0\.1\.12'/],
-    ['latest lookup error', { latestExit: 1 }, /^$/],
+    ['latest lookup error', { latestExit: 1 }, /could not read npm's latest tag after 0s of polling/],
     ['latest mismatch', { latest: '0.1.12' }, /published dsh-ce@0\.1\.13, but npm's latest tag is '0\.1\.12'/],
   ]) {
     const result = runVerify(options)
@@ -327,12 +443,13 @@ test('verification fails when the version is missing or mismatched, latest point
 
 const reportRun = findStep(publishWorkflow, 'report').run
 
-function runReport({ orderState = '', checkState = '', publishOutcome = '', verifyOutcome = '' } = {}) {
+function runReport({ orderState = '', checkState = '', publishOutcome = '', publishMode = '', verifyOutcome = '' } = {}) {
   return runShell(reportRun, {
     env: {
       ORDER_STATE: orderState,
       CHECK_STATE: checkState,
       PUBLISH_OUTCOME: publishOutcome,
+      PUBLISH_MODE: publishMode,
       VERIFY_OUTCOME: verifyOutcome,
     },
   })
@@ -348,6 +465,17 @@ test('report step announces a verified direct publish, verified already-publishe
   assert.equal(already.status, 0, already.stderr)
   assert.ok(already.stdout.includes(`dsh-ce@${VERSION} is already published; the version and latest tag were verified.`))
   assert.doesNotMatch(already.stdout, /approval|staged|2FA/i)
+
+  const recovered = runReport({
+    orderState: 'current',
+    checkState: 'new',
+    publishOutcome: 'success',
+    publishMode: 'already-accepted',
+    verifyOutcome: 'success',
+  })
+  assert.equal(recovered.status, 0, recovered.stderr)
+  assert.ok(recovered.stdout.includes(`dsh-ce@${VERSION} had already been accepted by an earlier npm publish attempt; the version and latest tag were verified.`))
+  assert.doesNotMatch(recovered.stdout, /Published dsh-ce@|approval|staged|2FA/i)
 
   const superseded = runReport({ orderState: 'superseded', publishOutcome: 'skipped', verifyOutcome: 'skipped' })
   assert.equal(superseded.status, 0, superseded.stderr)

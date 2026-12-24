@@ -80,10 +80,21 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
-          if npm view "dsh-ce@${version}" version >/dev/null 2>&1; then
+          if published=$(npm view "dsh-ce@${version}" version 2>"$RUNNER_TEMP/npm-check.err"); then
+            if [ "$published" != "$version" ]; then
+              echo "::error::expected npm to report dsh-ce@${version}, but it returned '${published}'"
+              exit 1
+            fi
             echo "state=published" >> "$GITHUB_OUTPUT"
-          else
+          elif grep -q 'npm error code E404' "$RUNNER_TEMP/npm-check.err"; then
+            # Only an explicit "not found" means this version still needs a
+            # publish. Auth, registry, or network failures must not fall
+            # through to another publish attempt.
             echo "state=new" >> "$GITHUB_OUTPUT"
+          else
+            cat "$RUNNER_TEMP/npm-check.err" >&2
+            echo "::error::could not determine whether dsh-ce@${version} is already published"
+            exit 1
           fi
       - name: Publish to npm with trusted publishing
         id: publish
@@ -92,26 +103,101 @@ jobs:
           set -euo pipefail
           # npm exchanges this job's GitHub OIDC identity for a short-lived
           # credential. The trusted publisher must allow direct publish.
-          npm publish --access public --provenance
+          stdout="$RUNNER_TEMP/npm-publish.stdout"
+          stderr="$RUNNER_TEMP/npm-publish.stderr"
+          set +e
+          npm publish --access public --provenance >"$stdout" 2>"$stderr"
+          status=$?
+          set -e
+          cat "$stdout"
+          cat "$stderr" >&2
+
+          if [ "$status" -eq 0 ]; then
+            echo "mode=published" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # npm can accept a publish but keep the version invisible for
+          # several minutes. A rerun in that window sees E404 in check, then
+          # npm rejects this second publish as a duplicate. That rejection is
+          # safe to recover from only by verifying the registry state below.
+          if grep -Eqi 'cannot publish over.*previously published version' "$stdout" "$stderr"; then
+            echo "::notice::npm rejected this publish as a duplicate; an earlier attempt was already accepted. Checking whether npm now serves the release."
+            echo "mode=already-accepted" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit "$status"
       - name: Verify the published release
         id: verify
         # Also verify reruns of a published release, so a missing or moved
         # latest tag cannot turn an invalid release green.
         if: steps.order.outputs.state == 'current' && (steps.check.outputs.state == 'new' || steps.check.outputs.state == 'published')
+        # Hard backstop on top of the loop's wall-clock deadline and each
+        # lookup's shorter fetch timeout.
+        timeout-minutes: 12
+        env:
+          # npm can accept a publish and report that it is "being processed
+          # and may take a few minutes to become available." Give the
+          # registry time to expose the version and move latest before
+          # declaring the release invalid.
+          VERIFY_TIMEOUT_SECONDS: '600'
+          VERIFY_INTERVAL_SECONDS: '10'
+          VERIFY_LOOKUP_TIMEOUT_SECONDS: '20'
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
-          published=$(npm view "dsh-ce@${version}" version)
-          latest=$(npm view dsh-ce dist-tags.latest)
-          if [ "$published" != "$version" ]; then
-            echo "::error::expected npm to serve dsh-ce@${version}, but it returned '${published}'"
-            exit 1
+          timeout_seconds=${VERIFY_TIMEOUT_SECONDS:?VERIFY_TIMEOUT_SECONDS must be set}
+          interval=${VERIFY_INTERVAL_SECONDS:?VERIFY_INTERVAL_SECONDS must be set}
+          lookup_timeout_seconds=${VERIFY_LOOKUP_TIMEOUT_SECONDS:?VERIFY_LOOKUP_TIMEOUT_SECONDS must be set}
+          lookup_timeout_ms=$((lookup_timeout_seconds * 1000))
+          deadline=$((SECONDS + timeout_seconds))
+          attempt=1
+          published_status=1
+          latest_status=1
+          while :; do
+            # The first lookup is always allowed to report the release state.
+            # Later attempts start only while the polling window is open.
+            if [ "$attempt" -gt 1 ] && [ "$SECONDS" -ge "$deadline" ]; then
+              break
+            fi
+            published_status=0
+            latest_status=0
+            # npm's fetch timeout applies per request phase, so put an OS-level
+            # deadline around the whole process as well. The hard step timeout
+            # below remains the final backstop.
+            published=$(timeout --signal=KILL "${lookup_timeout_seconds}s" npm view "dsh-ce@${version}" version --fetch-timeout="$lookup_timeout_ms" --fetch-retries=0 2>"$RUNNER_TEMP/npm-verify-version.err") || published_status=$?
+            latest=$(timeout --signal=KILL "${lookup_timeout_seconds}s" npm view dsh-ce dist-tags.latest --fetch-timeout="$lookup_timeout_ms" --fetch-retries=0 2>"$RUNNER_TEMP/npm-verify-latest.err") || latest_status=$?
+            if [ "$published_status" -eq 0 ] && [ "$latest_status" -eq 0 ] && [ "$published" = "$version" ] && [ "$latest" = "$version" ]; then
+              echo "Verified dsh-ce@${version} is on npm and tagged latest."
+              exit 0
+            fi
+            remaining=$((deadline - SECONDS))
+            if [ "$remaining" -le 0 ]; then
+              break
+            fi
+            delay=$interval
+            if [ "$delay" -gt "$remaining" ]; then
+              delay=$remaining
+            fi
+            echo "Waiting for npm to expose dsh-ce@${version} and move latest to it (attempt ${attempt}; polling for up to ${timeout_seconds}s)..."
+            if [ "$delay" -gt 0 ]; then
+              sleep "$delay"
+            fi
+            attempt=$((attempt + 1))
+          done
+
+          if [ "$published_status" -ne 0 ]; then
+            cat "$RUNNER_TEMP/npm-verify-version.err" >&2
+            echo "::error::could not read dsh-ce@${version} from npm after ${timeout_seconds}s of polling"
+          elif [ "$published" != "$version" ]; then
+            echo "::error::expected npm to serve dsh-ce@${version}, but it returned '${published}' after ${timeout_seconds}s of polling"
           fi
-          if [ "$latest" != "$version" ]; then
-            echo "::error::published dsh-ce@${version}, but npm's latest tag is '${latest}'"
-            exit 1
+          if [ "$latest_status" -ne 0 ]; then
+            cat "$RUNNER_TEMP/npm-verify-latest.err" >&2
+            echo "::error::could not read npm's latest tag after ${timeout_seconds}s of polling"
+          elif [ "$latest" != "$version" ]; then
+            echo "::error::published dsh-ce@${version}, but npm's latest tag is '${latest}' after ${timeout_seconds}s of polling"
           fi
-          echo "Verified dsh-ce@${version} is on npm and tagged latest."
+          exit 1
       - name: Report release result
         id: report
         if: always()
@@ -119,6 +205,7 @@ jobs:
           ORDER_STATE: ${{ steps.order.outputs.state }}
           CHECK_STATE: ${{ steps.check.outputs.state }}
           PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
+          PUBLISH_MODE: ${{ steps.publish.outputs.mode }}
           VERIFY_OUTCOME: ${{ steps.verify.outcome }}
         run: |
           version=$(node -p "require('./package.json').version")
@@ -131,7 +218,11 @@ jobs:
               echo "::notice::dsh-ce@${version} is already published; the version and latest tag were verified."
               ;;
             current:new:success:success)
-              echo "::notice::Published dsh-ce@${version} directly to npm with trusted publishing; npm publish was asked to attach provenance."
+              if [ "$PUBLISH_MODE" = "already-accepted" ]; then
+                echo "::notice::dsh-ce@${version} had already been accepted by an earlier npm publish attempt; the version and latest tag were verified."
+              else
+                echo "::notice::Published dsh-ce@${version} directly to npm with trusted publishing; npm publish was asked to attach provenance."
+              fi
               ;;
             *)
               echo "::error::unexpected release outcome (order=${ORDER_STATE:-}, check=${CHECK_STATE:-}, publish=${PUBLISH_OUTCOME:-}, verify=${VERIFY_OUTCOME:-})"
