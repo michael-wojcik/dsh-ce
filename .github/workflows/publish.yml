@@ -162,10 +162,14 @@ jobs:
             published_status=0
             latest_status=0
             # npm's fetch timeout applies per request phase, so put an OS-level
-            # deadline around the whole process as well. The hard step timeout
-            # below remains the final backstop.
-            published=$(timeout --signal=KILL "${lookup_timeout_seconds}s" npm view "dsh-ce@${version}" version --fetch-timeout="$lookup_timeout_ms" --fetch-retries=0 2>"$RUNNER_TEMP/npm-verify-version.err") || published_status=$?
-            latest=$(timeout --signal=KILL "${lookup_timeout_seconds}s" npm view dsh-ce dist-tags.latest --fetch-timeout="$lookup_timeout_ms" --fetch-retries=0 2>"$RUNNER_TEMP/npm-verify-latest.err") || latest_status=$?
+            # deadline around the command as well. Redirect stdout to files so
+            # an orphaned child cannot keep a command-substitution pipe open
+            # after its npm parent is killed. The hard step timeout below
+            # remains the final backstop.
+            timeout --signal=KILL "${lookup_timeout_seconds}s" npm view "dsh-ce@${version}" version --fetch-timeout="$lookup_timeout_ms" --fetch-retries=0 >"$RUNNER_TEMP/npm-verify-version.out" 2>"$RUNNER_TEMP/npm-verify-version.err" || published_status=$?
+            published=$(cat "$RUNNER_TEMP/npm-verify-version.out")
+            timeout --signal=KILL "${lookup_timeout_seconds}s" npm view dsh-ce dist-tags.latest --fetch-timeout="$lookup_timeout_ms" --fetch-retries=0 >"$RUNNER_TEMP/npm-verify-latest.out" 2>"$RUNNER_TEMP/npm-verify-latest.err" || latest_status=$?
+            latest=$(cat "$RUNNER_TEMP/npm-verify-latest.out")
             if [ "$published_status" -eq 0 ] && [ "$latest_status" -eq 0 ] && [ "$published" = "$version" ] && [ "$latest" = "$version" ]; then
               echo "Verified dsh-ce@${version} is on npm and tagged latest."
               exit 0

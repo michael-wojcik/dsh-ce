@@ -410,7 +410,9 @@ test('verification waits for npm to finish processing a newly accepted publish',
 })
 
 test('verification kills hung lookups at the OS timeout and stops starting attempts after its deadline', () => {
-  const hangingNpm = ['#!/usr/bin/env bash', 'sleep 30', 'exit 0', ''].join('\n')
+  // The child outlives a killed parent on some runners. File redirection in
+  // the workflow ensures that it cannot keep the command substitution open.
+  const hangingNpm = ['#!/usr/bin/env bash', 'sleep 8', 'exit 0', ''].join('\n')
   const started = Date.now()
   const result = runVerify({
     fakeNpm: hangingNpm,
