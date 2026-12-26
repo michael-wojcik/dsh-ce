@@ -33,7 +33,7 @@ CE is MIT, skills-only, and ships to fourteen hosts. Forking its prose is a main
 | **Preset-scoped skills** | bundle patch inserts preset `compound`; the provider and the skill tool mount inside it | **verified live**: CE session carried `ce-plan`/`ce-retro`/`ce-dsh-host`; a PTC session carried none |
 | **Native cross-model reviewer** | preset child `ce_reviewer` (`@deepseek-ai/dsh-tool-subagent`, `modelSelection`) alongside the general fresh `subagent` tool and its model fields; discovery is owned by `tool-subagent` | **works live**: spawned a child and returned its report; `ce_reviewer` is a named route into the same runtime, not a second provider, and an independent peer needs a second configured route |
 | **Harness-native memory and state** | adapter overrides `ce-compound`'s session-history step with `session_search`/`session_event_search`, forbids the bundled decoders, maps phases to `team_task_*`, workspaces to `create_worktree`, PRs to Forge | **verified live**: memory answer matched the adapter; with Team mode on, the root gets the four `team_task_*` tools and ordinary subagents still work with Team mode off |
-| **Everything else** | `skills/` is a byte-for-byte copy of upstream at `b36a974c` | verified by `diff -r` |
+| **Everything else** | `skills/` is a byte-for-byte copy of upstream; the pinned commit and skill count live in [Provenance and sync](#provenance-and-sync) | verified by `diff -r` |
 
 ## Install
 
@@ -59,7 +59,9 @@ The preset mounts the general-purpose `subagent` and `subagent_fork` tools, thei
 
 ## Provenance and sync
 
-- Upstream: `EveryInc/compound-engineering-plugin` at `b36a974c` (upstream main, 10 commits after CE v3.41.0), 39 skills.
+<!-- upstream-provenance:start -->
+- Upstream: `EveryInc/compound-engineering-plugin` at `58772c33`, 39 skills.
+<!-- upstream-provenance:end -->
 - `skills/` is unmodified; `skills/ce-dsh-host` is ours. `upstream.sha256` pins every vendored file, and a test fails when one byte drifts.
 - Re-sync against a CE checkout at the target commit:
 
@@ -69,7 +71,7 @@ node scripts/sync-upstream.mjs --from /path/to/compound-engineering --commit <sh
 node --test test/*.test.mjs
 ```
 
-The script preserves `skills/ce-dsh-host`, removes skills upstream deleted, regenerates `upstream.sha256`, and updates `upstream.json`. The `sync-upstream` workflow runs every six hours against the latest CE release tag, validates, and updates one rolling PR. The pin may sit ahead of the latest release — it can track an upstream `main` commit newer than the newest release — so before syncing the workflow asks GitHub whether the release commit is a strict descendant of the pinned commit; if the pin is ahead it logs a notice and skips rather than downgrading, and sync resumes automatically with the first release that contains the pin.
+The script preserves `skills/ce-dsh-host`, removes skills upstream deleted, regenerates `upstream.sha256`, and updates `upstream.json` and the generated README provenance above. The `sync-upstream` workflow runs every six hours against the latest CE release tag, validates, and updates one rolling PR. The pin may sit ahead of the latest release — it can track an upstream `main` commit newer than the newest release — so before syncing the workflow asks GitHub whether the release commit is a strict descendant of the pinned commit; if the pin is ahead it logs a notice and skips rather than downgrading, and sync resumes automatically with the first release that contains the pin.
 
 ## Automation
 
