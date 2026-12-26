@@ -42,7 +42,7 @@ const index = {
     {
       name: pkg.name,
       title: 'Compound Engineering',
-      description: 'Adds a Compound Engineering agent preset to DSH: the 39 CE skills scoped to that preset, a native ce_reviewer, and session-query memory bindings.',
+      description: 'Adds a Compound Engineering agent preset to DSH: the 36 CE skills scoped to that preset, a native ce_reviewer, and session-query memory bindings.',
       author: 'Michael Wojcik',
       homepage: pkg.homepage,
       repository: { url: pkg.repository.url.replace(/^git\+/, '').replace(/\.git$/, '') },
