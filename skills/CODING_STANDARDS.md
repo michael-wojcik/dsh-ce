@@ -24,6 +24,7 @@ A case a stated condition already covers is not a finding; answer it with the co
 - A gate that accepts an artifact, file, or recorded phrase as proof that a required step happened also requires that proof to come from outside the run it gates. A run that can write its own receipt can approve itself, so evidence this run wrote or edited does not open the gate.
 - A condition that decides a mutation, an ask, or the next route is in always-loaded prose, or it is read before the first step it governs. Reference pointers often go unread on Codex.
 - A contract that several paths depend on lives in a reference every one of those paths reads.
+- A verdict or next route for a case is stated only by the block that owns that decision. A block that owns something else, such as how deeply to read or another rule's exclusions, says the case is outside it and leaves the verdict to the owner. A second flat verdict competes with the owner, and agents follow the one they met first. See `docs/solutions/skill-design/a-verdict-stated-outside-its-owning-block-competes-with-it.md`.
 - A step that gathers input for a runnable command comes before that command's block, and the command shows a slot for the input. Agents run a command block when they reach it, so a step placed after the block is often skipped.
 - A blocking question offers at most three explicit options and no explicit "Other", because Codex's question tool renders no more and adds its own.
 
@@ -34,6 +35,7 @@ A case a stated condition already covers is not a finding; answer it with the co
 ## Handoffs
 
 - When a skill changes what it accepts, rejects, emits, or returns, every caller and callee changes in the same diff, or a parity test pins both sides. Each invocation of another skill says how control resumes.
+- When a job starts a flow that also runs on its own, such as a reference one mode follows that another mode now hands off to, the flow's own text decides for the started case each thing it assumes about running alone. That includes which tree it reads as the truth, who prints the final report, and who commits. A change to the caller alone leaves the flow applying those rules where they do not hold.
 - A dispatched subagent's prompt carries every input its steps name:
   - the persona text;
   - the governing project and scoped instructions for files it may change;
@@ -73,3 +75,7 @@ These were accepted case by case before the August 2026 standard. Today they are
 - One more mode, flag, or path-spelling case added to a block that states its condition: answer with the condition (AGENTS.md "State conditions, not procedures or cases").
 - A callee's commands re-specified inside a delegating skill: answer with the owning layer (`skill-gates-state-conditions-not-prescribed-git-commands.md`).
 - Read-only or tool-less hardening of a cross-model peer beyond what the skill states: answer with the accepted residual. Consent before sending content to a provider the user has not approved is still a finding.
+
+## Maintaining this file
+
+The root file's "Maintaining this file" sets the bar. A skill-authoring practice is stated in `docs/solutions/skill-design/portable-agent-skill-authoring.md`. This file holds only the check a reviewer applies to a diff, with a pointer to that statement, as "Temp directories" does.
