@@ -1,5 +1,5 @@
 # AFG repository policy for dsh-ce. See skills/afg/SKILL.md.
-autonomous_profile: cautious
+autonomous_profile: balanced
 autonomous_motions:
   - main-red
   - bugs
