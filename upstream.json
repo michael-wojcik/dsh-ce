@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/EveryInc/compound-engineering-plugin",
-  "commit": "87177b00adc1323f9122ffbb4f0794cd7b1603c6",
-  "commitDate": "2026-12-26",
+  "commit": "968d5ad445a5f8d4844f3174a0834606cf334373",
+  "commitDate": "2026-12-28",
   "skills": 36,
   "policy": "skills copied unmodified; only ce-dsh-host is ours",
   "adapter": "dsh/skills/ce-dsh-host (fork), made standalone"

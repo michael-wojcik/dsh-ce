@@ -30,7 +30,7 @@
 #                   but any returned review remains non-independent and cannot
 #                   promote agreement.
 #   <candidates>    comma-separated ordered provider keys to consider, e.g.
-#                   "codex,claude,grok,antigravity". The skill front-loads any
+#                   "codex,claude,antigravity,grok". The skill front-loads any
 #                   resolved preference (conversation > CE config cascade >
 #                   project-instructions-in-context); the script excludes the
 #                   host, applies the CROSS_MODEL_PEERS allowlist, and walks this
@@ -201,7 +201,7 @@ route_available() {
 # Every route reaches its agent through acpx, which speaks the Agent Client
 # Protocol and prints the JSON-RPC stream, so one parser covers every CLI.
 # The calling worker supplies route_available, route_model, and log.
-ACPX_VERSION="0.25.0"
+ACPX_VERSION="0.27.1"
 # 0.18.0 fixes approve-reads allowing ambiguous destructive permission requests.
 ACPX_MIN_VERSION="0.18.0"
 ACPX_UNAVAILABLE=""   # pre-egress reason; ACPX_SCOPE says whether every route shares it
@@ -723,7 +723,8 @@ if { [ "$HOST_HARNESS" = omp ] || [ "$HOST_HARNESS" = pi ]; } && [ "$HOST_PROVID
   # pipefail makes a jq parse failure (torn trailing line) fail the substitution; keep the family unknown then.
   if [ "$HOST_HARNESS" = omp ]; then
     # A fallback or temporary switch (the latter is undocumented by omp but present in real sessions) makes the serving model unknowable.
-    host_model=$(jq -r 'select(.type=="model_change" and ((.role // "default")=="default" or .role=="fallback" or .role=="temporary")) | if .role=="fallback" or .role=="temporary" then "" else .model // "" end' "${PI_SESSION_FILE:-/dev/null}" 2>/dev/null | tail -n 1) || host_model=
+    # A fallback entry with resolvedModelIsFallback false is not a retry: omp set that model itself, for example on returning to the configured one, so it does name the serving model.
+    host_model=$(jq -r 'select(.type=="model_change" and ((.role // "default")=="default" or .role=="fallback" or .role=="temporary")) | if (.role=="fallback" and .resolvedModelIsFallback != false) or .role=="temporary" then "" else .model // "" end' "${PI_SESSION_FILE:-/dev/null}" 2>/dev/null | tail -n 1) || host_model=
   elif [ -n "${PI_SESSION_FILE:-}" ]; then
     # Pi writes each reply with the provider and model that produced it before running the reply's tool calls.
     host_model=$(jq -r 'select(.type=="message" and .message.role=="assistant") | "\(.message.provider // "")/\(.message.model // "")"' "$PI_SESSION_FILE" 2>/dev/null | tail -n 1) || host_model=
