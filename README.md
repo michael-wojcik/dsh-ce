@@ -60,7 +60,7 @@ The preset mounts the general-purpose `subagent` and `subagent_fork` tools, thei
 ## Provenance and sync
 
 <!-- upstream-provenance:start -->
-- Upstream: `EveryInc/compound-engineering-plugin` at `968d5ad4`, 36 skills.
+- Upstream: `EveryInc/compound-engineering-plugin` at `501009ba`, 34 skills.
 <!-- upstream-provenance:end -->
 - `skills/` is unmodified; `skills/ce-dsh-host` is ours. `upstream.sha256` pins every vendored file, and a test fails when one byte drifts.
 - Re-sync against a CE checkout at the target commit:
